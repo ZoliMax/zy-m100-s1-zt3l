@@ -1,4 +1,4 @@
-"""Reproduce ZY-M100-S1 ZT3L lab1 and lab2. No programmer, serial or MQTT access."""
+"""Reproduce ZY-M100-S1 ZT3L lab1, lab2 and lab3. No programmer, serial or MQTT access."""
 import argparse
 import hashlib
 import json
@@ -19,15 +19,20 @@ REV = "ed3cc593875414ff7f0a97f1744ae5fd8f7a9cc2"
 S1 = "zy_m100_s1_experimental.bin"
 WIRED = "ZY-M100-S_1_sxm7l9xa_ZT3L-lab1.bin"
 OTA = "6565-5331-ZY-M100-S1-ZRD-v1.0.07.zigbee"
+LAB3_BIN = "ZY-M100-S_1_sxm7l9xa_ZT3L-lab3.bin"
+LAB3_OTA = "6565-5331-ZY-M100-S1-ZRD-v1.0.08.zigbee"
 # Patches are retained for comparison with the original revision.
 PROFILES = {
     "s1-lab1": ("S1-lab1.patch", "20261228", "unit", S1, WIRED),
     "s1-lab2": ("S1-lab2.patch", "20261229", "unit", S1, OTA),
+    "s1-lab3": ("S1-lab3.patch", "20261231", "unit", S1, LAB3_BIN),
 }
 HASH = {
     WIRED: "07a81a46494512081535621738d7fa97ac817e2c0288df07eacb4920de9741ac",
     OTA: "f7866fcead1d074f20bfdfee177cc6021612e21fa942bfc0d2923f1a0d34ad17",
     S1: "c658d0e64037254b1e5ab7b52cc6e68286918eea610d3c7c07591f373016efcc",
+    LAB3_BIN: "2d7aa12421d64de27c6059c524bbe1dabc913aff273af309f47225d2d350ff13",
+    LAB3_OTA: "813103c299a74c7e77b20b18761d4ab3281792f3ff18e5a59cdb78071ba84074",
 }
 COMPILER = "tc32_gcc_v2.0.tar.bz2"
 SDK = "V3.7.2.0.zip"
@@ -40,29 +45,37 @@ def check(path, expected):
     print(f"OK  {digest}  {path.name}", flush=True)
 
 
-def check_release():
-    for name in (WIRED, OTA):
-        check(ROOT / name, HASH[name])
-    data = (ROOT / OTA).read_bytes()
+def check_ota(name, index, previous, current, expected_bin):
+    data = (ROOT / name).read_bytes()
     magic, _, header, _, manufacturer, kind, version, _, _, size = struct.unpack_from(
         "<I5HIH32sI", data)
     if (magic, header, manufacturer, kind, version, size) != (
-            0x0BEEF11E, 56, 0x6565, 0x5331, 0x10073001, len(data)):
+            0x0BEEF11E, 56, 0x6565, 0x5331, current, len(data)):
         raise ValueError("Unexpected OTA header")
     tag, image_size = struct.unpack_from("<HI", data, header)
     if tag != 0 or image_size != len(data) - header - 6:
         raise ValueError("Unexpected OTA image subelement")
-    if hashlib.sha256(data[header + 6:]).hexdigest() != HASH[S1]:
+    image = data[header + 6:]
+    if hashlib.sha256(image).hexdigest() != HASH[expected_bin]:
         raise ValueError("Unexpected firmware inside OTA image")
-    [entry] = json.loads((ROOT / "lab2.json").read_text(encoding="utf-8"))
+    if int.from_bytes(image[2:6], "little") != version or len(data) >= 0x40000:
+        raise ValueError("Incorrect firmware version or OTA slot size")
+    [entry] = json.loads((ROOT / index).read_text(encoding="utf-8"))
     expected = dict(fileVersion=version, fileSize=size, imageType=kind,
                     manufacturerCode=manufacturer, modelId="ZY-M100-S1-ZRD",
-                    manufacturerName=["Radar-ZRD"], minFileVersion=0x10063001,
-                    maxFileVersion=0x10063001, url="radar-s1/" + OTA,
+                    manufacturerName=["Radar-ZRD"], minFileVersion=previous,
+                    maxFileVersion=previous, url="radar-s1/" + name,
                     sha512=hashlib.sha512(data).hexdigest())
     if entry != expected:
         raise ValueError("Incorrect OTA index or source version")
-    print("OK  OTA index / lab1 -> lab2")
+    print(f"OK  {index} / 0x{previous:08X} -> 0x{version:08X}")
+
+
+def check_release():
+    for name in (WIRED, OTA, LAB3_BIN, LAB3_OTA):
+        check(ROOT / name, HASH[name])
+    check_ota(OTA, "lab2.json", 0x10063001, 0x10073001, S1)
+    check_ota(LAB3_OTA, "lab3.json", 0x10073001, 0x10083001, LAB3_BIN)
 
 
 def run(folder, *cmd):
@@ -138,15 +151,20 @@ def build(profile, options):
     day = ",".join(str(ord(c)) for c in date)
     run(folder, "make", "-C", "firmware", "-j3", "BUILD_DAY=" + day, "out/" + binary)
     result = folder / "firmware/out" / binary
-    if target == OTA:
-        check(result, HASH[S1])
-        run(folder, "python3", "firmware/tools/package_ota.py", result, folder / OTA,
+    outputs = {}
+    if target != OTA:
+        outputs[target] = result
+    if target in (OTA, LAB3_BIN):
+        ota_file = OTA if target == OTA else LAB3_OTA
+        check(result, HASH[S1 if target == OTA else LAB3_BIN])
+        run(folder, "python3", "firmware/tools/package_ota.py", result, folder / ota_file,
             "--manuf", "0x6565", "--type", "0x5331")
-        result = folder / OTA
-    check(result, HASH[target])
-    out = BUILD / target
-    shutil.copyfile(result, out)
-    print("Verified build:", out)
+        outputs[ota_file] = folder / ota_file
+    for name, path in outputs.items():
+        check(path, HASH[name])
+    for name, path in outputs.items():
+        shutil.copyfile(path, BUILD / name)
+        print("Verified build:", BUILD / name)
 
 
 def bundle(offline):
