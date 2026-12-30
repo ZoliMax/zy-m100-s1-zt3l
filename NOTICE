@@ -1,10 +1,17 @@
-ZT3L radar firmware for ZY-M100-S_1 and PS-HPS
+ZT3L radar firmware for ZY-M100-S_1 (lab1 and lab2)
+
 
 These are modified builds based on jkaberg/M100_24Ghz_radar (Apache-2.0)
 https://github.com/jkaberg/M100_24Ghz_radar/tree/ed3cc593875414ff7f0a97f1744ae5fd8f7a9cc2
 Changes include radar profiles, UART, reporting, startup recovery, tests,
 Zigbee identities, converters and release packaging. See README.md and the
 per-profile patches. The original attribution follows.
+
+The sources/ directory contains the project files used for each profile,
+including offline unit tests and the image and ELF checks. ZoliMax adapted
+the application, makefiles, tests and packaging. Generic stock-device tests
+and flashing targets are outside this build. The original patches describe
+the firmware changes before this offline packaging step.
 
 This project includes or is derived from the following works:
 
@@ -16,7 +23,7 @@ This project includes or is derived from the following works:
 
 - Telink Zigbee SDK (Apache License 2.0), Copyright (c) Telink Semiconductor (Shanghai) Co., Ltd.
   https://github.com/telink-semi/telink_zigbee_sdk
-  Not redistributed; fetched by tools/setup.sh. firmware/src/common/main.c and
+  The source repository excludes the external SDK archive. firmware/src/common/main.c and
   firmware/src/common/factory_reset.c are based on the SDK sample code.
 
 - romasku/tuya-zigbee-switch (MIT License)
@@ -24,9 +31,10 @@ This project includes or is derived from the following works:
   firmware/src/ota_scheme/ram_code_flash.c/.h (copied) and ensure_ota_scheme.c/.h (adapted).
   Licence text: firmware/src/ota_scheme/LICENSE-romasku.
 
-The upstream tools/setup.sh refers to the following external components.
-This distribution fetches only the compiler and SDK for the release builds.
-- tc32 GCC toolchain (Telink)
-- GD32 firmware dumps from Andrik45719/ZY-M100
-- a stock ZT3L flash dump from slacky1965/tuya_thermostat_zrd
-- TlsrPgm.py from pvvx/TLSRPGM (wired recovery only)
+Local build dependencies
+- tc32 GCC toolchain (Telink), v2.0
+- Telink Zigbee SDK V3.7.2.0
+
+build.py verifies both archives and can save them in a local offline kit.
+These dependencies retain their own licenses. The project license and the
+source repository do not grant rights to redistribute the toolchain.

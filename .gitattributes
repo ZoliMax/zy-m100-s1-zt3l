@@ -3,3 +3,4 @@
 *.zigbee binary
 *.patch -text -whitespace
 LICENSE-romasku -text -whitespace
+sources/** -text -whitespace
