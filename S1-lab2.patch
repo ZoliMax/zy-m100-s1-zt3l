@@ -1,0 +1,1912 @@
+diff --git a/firmware/makefile b/firmware/makefile
+index 757d8bf..e958663 100644
+--- a/firmware/makefile
++++ b/firmware/makefile
+@@ -1,5 +1,6 @@
++# Modified for the experimental ZY-M100-S_1 host port.
+ # Set Project Name
+-PROJECT_NAME := zy_m100_zrd
++PROJECT_NAME := zy_m100_s1_experimental
+ 
+ # Set the serial port number for downloading the firmware
+ DOWNLOAD_PORT ?= COM3
+@@ -159,9 +160,7 @@ $(BIN_FILE): $(ELF_FILE)
+ 	@$(OBJCOPY) -v -O binary $(ELF_FILE)  $(BIN_FILE)
+ 	@python3 $(TL_CHECK) $(BIN_FILE)
+ 	@cp $(BIN_FILE) $(BIN_PATH)/$(PROJECT_NAME)_$(VERSION_RELEASE).$(VERSION_BUILD).bin
+-	@echo 'Create zigbee OTA files'
+-	@python3 $(PACKAGE_OTA) $(BIN_FILE) $(BIN_PATH)/6565-5244-$(PROJECT_NAME)_$(VERSION_RELEASE).$(VERSION_BUILD).zigbee --manuf 0x6565 --type 0x5244
+-	@python3 $(PACKAGE_OTA) $(BIN_FILE) $(BIN_PATH)/1141-d3a3-$(PROJECT_NAME)_$(VERSION_RELEASE).$(VERSION_BUILD)-from-tuya.zigbee --manuf 0x1141 --type 0xd3a3
++	@echo 'S_1 prototype: no OTA packages. The upstream image types are for different products.'
+ 	@python3 ../tools/verify_image.py $(BIN_FILE)
+ 	@python3 ../tools/check_elf.py $(ELF_FILE) $(COMPILE_PREFIX)-elf
+ 	@echo ' '
+diff --git a/firmware/src/app_endpoint_cfg.c b/firmware/src/app_endpoint_cfg.c
+index 5ffd8bc..e24147a 100644
+--- a/firmware/src/app_endpoint_cfg.c
++++ b/firmware/src/app_endpoint_cfg.c
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ #include "tl_common.h"
+ #include "zcl_include.h"
+ 
+@@ -106,6 +107,7 @@ zcl_radarAttr_t g_zcl_radarAttrs = {
+     .sensorType         = 0,
+     .state              = 0,
+     .distance_cm        = 0,
++    .lux_age_s          = 0xffff,
+     .dist_interval_s    = RADAR_DEFAULT_DIST_INTERVAL,
+     .dist_deadband_cm   = RADAR_DEFAULT_DIST_DEADBAND,
+     .dist_offset_cm     = 0,
+@@ -115,18 +117,33 @@ zcl_radarAttr_t g_zcl_radarAttrs = {
+ const zclAttrInfo_t radar_attrTbl[] = {
+     { ZCL_ATTRID_OCCUPANCY,                 ZCL_DATA_TYPE_BITMAP8,  RR, (uint8_t*)&g_zcl_radarAttrs.occupancy       },
+     { ZCL_ATTRID_OCCUPANCY_SENSOR_TYPE,     ZCL_DATA_TYPE_ENUM8,    R,  (uint8_t*)&g_zcl_radarAttrs.sensorType      },
++#ifndef RADAR_S1_ONLY
+     { ATTRID_RADAR_STATE,                   ZCL_DATA_TYPE_ENUM8,    RR, (uint8_t*)&g_zcl_radarAttrs.state           },
++#endif
+     { ATTRID_RADAR_DISTANCE,                ZCL_DATA_TYPE_UINT16,   R,  (uint8_t*)&g_zcl_radarAttrs.distance_cm     },
+     { ATTRID_RADAR_DIST_INTERVAL,           ZCL_DATA_TYPE_UINT16,   RW, (uint8_t*)&g_zcl_radarAttrs.dist_interval_s },
+     { ATTRID_RADAR_DIST_DEADBAND,           ZCL_DATA_TYPE_UINT16,   RW, (uint8_t*)&g_zcl_radarAttrs.dist_deadband_cm},
+     { ATTRID_RADAR_MOVE_SENS,               ZCL_DATA_TYPE_UINT8,    RWR, (uint8_t*)&g_zcl_radarAttrs.move_sens       },
++#ifndef RADAR_S1_ONLY
+     { ATTRID_RADAR_PRES_SENS,               ZCL_DATA_TYPE_UINT8,    RWR, (uint8_t*)&g_zcl_radarAttrs.pres_sens       },
++#endif
+     { ATTRID_RADAR_RANGE_MIN,               ZCL_DATA_TYPE_UINT16,   RWR, (uint8_t*)&g_zcl_radarAttrs.range_min_cm    },
+     { ATTRID_RADAR_RANGE_MAX,               ZCL_DATA_TYPE_UINT16,   RWR, (uint8_t*)&g_zcl_radarAttrs.range_max_cm    },
++#ifdef RADAR_S1_ONLY
++    { ATTRID_RADAR_TIMEOUT_DS,              ZCL_DATA_TYPE_UINT16,   RWR, (uint8_t*)&g_zcl_radarAttrs.timeout_ds      },
++    { ATTRID_RADAR_DELAY_DS,                ZCL_DATA_TYPE_UINT16,   RWR, (uint8_t*)&g_zcl_radarAttrs.delay_ds        },
++    { ATTRID_RADAR_LUX_AGE,                 ZCL_DATA_TYPE_UINT16,   R,   (uint8_t*)&g_zcl_radarAttrs.lux_age_s       },
++#else
+     { ATTRID_RADAR_TIMEOUT,                 ZCL_DATA_TYPE_UINT16,   RWR, (uint8_t*)&g_zcl_radarAttrs.timeout_s       },
++#endif
+     { ATTRID_RADAR_DIST_OFFSET,             ZCL_DATA_TYPE_INT16,    RW,  (uint8_t*)&g_zcl_radarAttrs.dist_offset_cm  },
+     { ATTRID_RADAR_DIST_SCALE,              ZCL_DATA_TYPE_UINT16,   RW,  (uint8_t*)&g_zcl_radarAttrs.dist_scale_pct  },
+     { ATTRID_RADAR_SAFE_MODE,               ZCL_DATA_TYPE_UINT8,    R,   (uint8_t*)&g_safe_mode                      },
++    { ATTRID_RADAR_RESUME,                  ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_WRITE, &g_resume_request              },
++    { ATTRID_RADAR_UPTIME,                  ZCL_DATA_TYPE_UINT32,   R,   (uint8_t*)&g_uptime_s                       },
++    { ATTRID_RADAR_BOOTS,                   ZCL_DATA_TYPE_UINT8,    R,   &g_start_count                               },
++    { ATTRID_RADAR_UART_CONNECTED,          ZCL_DATA_TYPE_UINT8,    R,   &g_uart_connected                            },
++    { ATTRID_RADAR_UART_ERRORS,             ZCL_DATA_TYPE_UINT32,   R,   (uint8_t*)&g_uart_errors                    },
+     { ZCL_ATTRID_GLOBAL_CLUSTER_REVISION,   ZCL_DATA_TYPE_UINT16,   R,  (uint8_t*)&zcl_attr_global_clusterRevision  },
+ };
+ 
+@@ -134,7 +151,7 @@ const zclAttrInfo_t radar_attrTbl[] = {
+ 
+ /* Illuminance measurement */
+ zcl_illuminanceAttr_t g_zcl_illuminanceAttrs = {
+-    .measuredValue      = 0,
++    .measuredValue      = 0xFFFF, /* unknown until the first lux report */
+     .minMeasuredValue   = 1,
+     .maxMeasuredValue   = 0xFFFE,
+ };
+diff --git a/firmware/src/app_main.c b/firmware/src/app_main.c
+index aaa4ece..5ca7349 100644
+--- a/firmware/src/app_main.c
++++ b/firmware/src/app_main.c
+@@ -1,35 +1,15 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ #include "app_main.h"
+ #include "factory_reset.h"
+ 
+ static bool boot_announce_sent = false;
+ 
+ /*
+- * Safe mode: if the module boots SAFE_MODE_BOOTS times without SAFE_MODE_STABLE_MS of uptime in
++ * Safe mode: if the module boots SAFE_MODE_BOOTS times without SAFE_MODE_STABLE_S of uptime in
+  * between (crash loop, or deliberate quick power cycles), it starts without the radar code: Zigbee
+  * and OTA only, so a bad image can always be replaced over the air. Attribute 0xF00F says so.
+  */
+-#define SAFE_MODE_BOOTS         5
+-#define SAFE_MODE_STABLE_MS     (30 * 60 * 1000)
+-
+-uint8_t g_safe_mode = 0;
+-static uint8_t boot_cnt = 0;
+-
+-static int32_t bootCntClearCb(void *arg) {
+-    (void)arg;
+-    boot_cnt = 0;
+-    nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_BOOT_CNT, 1, &boot_cnt);
+-    return -1;
+-}
+-
+-static void safe_mode_check(void) {
+-    if (nv_flashReadNew(1, NV_MODULE_APP, NV_ITEM_APP_BOOT_CNT, 1, &boot_cnt) != NV_SUCC || boot_cnt == 0xFF) {
+-        boot_cnt = 0;
+-    }
+-    boot_cnt++;
+-    g_safe_mode = boot_cnt >= SAFE_MODE_BOOTS;
+-    nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_BOOT_CNT, 1, &boot_cnt);
+-    TL_ZB_TIMER_SCHEDULE(bootCntClearCb, NULL, SAFE_MODE_STABLE_MS);
+-}
++#include "boot_control.h"
+ 
+ app_ctx_t g_appCtx = {
+     .bdbFBTimerEvt = NULL,
+@@ -76,7 +56,7 @@ static void stack_init(void) {
+ }
+ 
+ static void user_app_init(void) {
+-    af_powerDescPowerModeUpdate(POWER_MODE_RECEIVER_COMES_WHEN_STIMULATED);
++    af_powerDescPowerModeUpdate(POWER_MODE_RECEIVER_SYNCHRONIZED_WHEN_ON_IDLE);
+ 
+     zcl_init(app_zclProcessIncomingMsg);
+     af_endpointRegister(APP_ENDPOINT1, (af_simple_descriptor_t *)&app_ep1Desc, zcl_rx_handler, NULL);
+@@ -97,6 +77,7 @@ static void user_app_init(void) {
+ }
+ 
+ static void app_task(void) {
++    boot_poll();
+     if (!g_safe_mode) {
+         app_radar_task();
+     }
+@@ -141,17 +122,22 @@ void user_init(bool isRetention) {
+ 
+     /*
+      * Default reporting until the coordinator configures its own:
+-     *  - occupancy: on every change, hourly heartbeat;
+-     *  - presence/move state: on change but at most every 10 s;
++     *  - occupancy: on change, 10 min heartbeat for S_1, hourly otherwise;
++     *  - other models only: presence/move state at most every 10 s;
+      *  - illuminance: at most every 60 s and only on a ~25 % change (1000 in log units).
+      * Distance is not here on purpose (see app_radar.c).
+      */
+     uint8_t change0 = 0;
+     uint16_t changeLux = 1000;
++#ifdef RADAR_S1_ONLY
++    bdb_defaultReportingCfg(APP_ENDPOINT1, HA_PROFILE_ID, ZCL_CLUSTER_MS_OCCUPANCY_SENSING,
++                            ZCL_ATTRID_OCCUPANCY, 0, 600, &change0);
++#else
+     bdb_defaultReportingCfg(APP_ENDPOINT1, HA_PROFILE_ID, ZCL_CLUSTER_MS_OCCUPANCY_SENSING,
+                             ZCL_ATTRID_OCCUPANCY, 0, REPORTING_MAX, &change0);
+     bdb_defaultReportingCfg(APP_ENDPOINT1, HA_PROFILE_ID, ZCL_CLUSTER_MS_OCCUPANCY_SENSING,
+                             ATTRID_RADAR_STATE, 10, REPORTING_MAX, &change0);
++#endif
+     bdb_defaultReportingCfg(APP_ENDPOINT1, HA_PROFILE_ID, ZCL_CLUSTER_MS_ILLUMINANCE_MEASUREMENT,
+                             ZCL_ATTRID_MEASURED_VALUE, 60, REPORTING_MAX, (uint8_t *)&changeLux);
+ 
+diff --git a/firmware/src/app_radar.c b/firmware/src/app_radar.c
+index 9778019..75120fd 100644
+--- a/firmware/src/app_radar.c
++++ b/firmware/src/app_radar.c
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ #include "tl_common.h"
+ #include "zcl_include.h"
+ 
+@@ -42,6 +43,20 @@ typedef struct {
+ static tuya_parser_t parser;
+ static radar_t radar;
+ static char pid[16];
++static uint32_t lux_age_tick;
++
++/* Saturating age of the last valid MCU lux report, including same-value samples.
++ * The attribute is read-only, with no reporting. 0xffff means no sample. */
++static void lux_age_update(uint32_t t) {
++    uint32_t seconds;
++    if (g_zcl_radarAttrs.lux_age_s >= 0xfffe) return;
++    seconds = (uint32_t)(t - lux_age_tick) / 1000;
++    if (seconds) {
++        uint32_t age = g_zcl_radarAttrs.lux_age_s + seconds;
++        g_zcl_radarAttrs.lux_age_s = age >= 0xfffe ? 0xfffe : (uint16_t)age;
++        lux_age_tick += 1000 * seconds;
++    }
++}
+ 
+ static uint8_t  baud_locked;
+ static uint8_t  probes;
+@@ -63,6 +78,10 @@ static uint32_t ms_now;
+ static uint32_t ms_tick;
+ static uint32_t rx_last_ms;
+ static uint8_t  leave_pending;
++uint8_t g_uart_connected;
++uint32_t g_uart_errors;
++static uint32_t last_valid_ms;
++static uint8_t resume_guard;
+ 
+ static uint16_t policy_interval_s = RADAR_DEFAULT_DIST_INTERVAL;
+ static uint16_t policy_deadband_cm = RADAR_DEFAULT_DIST_DEADBAND;
+@@ -316,7 +335,7 @@ static void sens_task(uint32_t t) {
+     uint8_t bit, dp[8];
+     size_t n;
+ 
+-    if (!sens_todo || !radar.v || !baud_locked) {
++    if (!sens_todo || !radar.v || radar.v->dp_delay || !baud_locked) {
+         return;
+     }
+     /* right after a boot the radar may not answer yet: wait until the MCU has its config */
+@@ -390,7 +409,8 @@ static void apply(uint16_t chg) {
+     }
+     if (chg & RADAR_CHG_MOVE_SENS) {
+         g_zcl_radarAttrs.move_sens = radar.move_sens;
+-        sens_reported(SENS_MOVE, radar.move_sens, now_ms());
++        /* S_1 accepts sensitivity 0; never auto-restore another value. */
++        if (!radar.v->dp_delay) sens_reported(SENS_MOVE, radar.move_sens, now_ms());
+     }
+     if (chg & RADAR_CHG_PRES_SENS) {
+         g_zcl_radarAttrs.pres_sens = radar.pres_sens;
+@@ -405,6 +425,12 @@ static void apply(uint16_t chg) {
+     if (chg & RADAR_CHG_TIMEOUT) {
+         g_zcl_radarAttrs.timeout_s = radar.timeout_s;
+     }
++    if (chg & RADAR_CHG_TIMEOUT_DS) {
++        g_zcl_radarAttrs.timeout_ds = radar.timeout_ds;
++    }
++    if (chg & RADAR_CHG_DELAY_DS) {
++        g_zcl_radarAttrs.delay_ds = radar.delay_ds;
++    }
+     if (chg & RADAR_REPORT_DISTANCE) {
+         report_distance();
+     }
+@@ -445,9 +471,10 @@ void app_radar_attr_written(uint16_t attrId) {
+         case ATTRID_RADAR_MOVE_SENS:
+             n = radar_build_setting(&radar, RADAR_SET_MOVE_SENS, g_zcl_radarAttrs.move_sens, dp, sizeof(dp));
+             radar_invalidate(&radar, RADAR_CHG_MOVE_SENS);
+-            if (n) {
++            if (n && !radar.v->dp_delay) {
+                 sens_written(SENS_MOVE, g_zcl_radarAttrs.move_sens);
+             }
++            if (!n) g_zcl_radarAttrs.move_sens = radar.move_sens;
+             break;
+         case ATTRID_RADAR_PRES_SENS:
+             n = radar_build_setting(&radar, RADAR_SET_PRES_SENS, g_zcl_radarAttrs.pres_sens, dp, sizeof(dp));
+@@ -458,16 +485,28 @@ void app_radar_attr_written(uint16_t attrId) {
+             break;
+         case ATTRID_RADAR_RANGE_MIN:
+             n = radar_build_setting(&radar, RADAR_SET_RANGE_MIN, g_zcl_radarAttrs.range_min_cm, dp, sizeof(dp));
++            if (!n) g_zcl_radarAttrs.range_min_cm = radar.range_min_cm;
+             radar_invalidate(&radar, RADAR_CHG_RANGE_MIN);
+             break;
+         case ATTRID_RADAR_RANGE_MAX:
+             n = radar_build_setting(&radar, RADAR_SET_RANGE_MAX, g_zcl_radarAttrs.range_max_cm, dp, sizeof(dp));
++            if (!n) g_zcl_radarAttrs.range_max_cm = radar.range_max_cm;
+             radar_invalidate(&radar, RADAR_CHG_RANGE_MAX);
+             break;
+         case ATTRID_RADAR_TIMEOUT:
+             n = radar_build_setting(&radar, RADAR_SET_TIMEOUT, g_zcl_radarAttrs.timeout_s, dp, sizeof(dp));
+             radar_invalidate(&radar, RADAR_CHG_TIMEOUT);
+             break;
++        case ATTRID_RADAR_TIMEOUT_DS:
++            n = radar_build_setting(&radar, RADAR_SET_TIMEOUT_DS, g_zcl_radarAttrs.timeout_ds, dp, sizeof(dp));
++            if (n) radar_invalidate(&radar, RADAR_CHG_TIMEOUT_DS);
++            else g_zcl_radarAttrs.timeout_ds = radar.timeout_ds;
++            break;
++        case ATTRID_RADAR_DELAY_DS:
++            n = radar_build_setting(&radar, RADAR_SET_DELAY_DS, g_zcl_radarAttrs.delay_ds, dp, sizeof(dp));
++            if (n) radar_invalidate(&radar, RADAR_CHG_DELAY_DS);
++            else g_zcl_radarAttrs.delay_ds = radar.delay_ds;
++            break;
+         default:
+             return;
+     }
+@@ -499,12 +538,19 @@ static void on_frame(const tuya_frame_t *f, uint32_t t) {
+             alive_at_ms = t;
+             tuya_product_id(f->data, f->len, pid, sizeof(pid));
+             v = radar_variant_find(pid);
++#ifdef RADAR_S1_ONLY
++            if (v && !v->dp_delay) v = NULL;
++#else
++            if (v && v->dp_delay) v = NULL;
++#endif
+             if (v != radar.v) {
+                 radar_init(&radar, v, policy_interval_s, policy_deadband_cm);
++                g_zcl_radarAttrs.lux_age_s = 0xffff;
++                g_zcl_illuminanceAttrs.measuredValue = 0xffff;
+                 calibration_apply();
+             }
+             send_status(t);
+-            if (radar.v) {
++            if (radar.v && !radar.v->dp_delay) {
+                 send_frame(next_seq(), TUYA_CMD_DP_QUERY, NULL, 0);
+             }
+             break;
+@@ -526,7 +572,7 @@ static void on_frame(const tuya_frame_t *f, uint32_t t) {
+                 /* We never report "not joined" once on a network, so with a network this can only
+                  * be the user holding the key: leave and pair again. Not while commissioning is
+                  * still running (the MCU's own one-shot request can land mid-join), and once. */
+-                if (zb_isDeviceJoinedNwk() && !zb_isDeviceFactoryNew() && bdb_isIdle() && !leave_pending) {
++                if (!resume_guard && zb_isDeviceJoinedNwk() && !zb_isDeviceFactoryNew() && bdb_isIdle() && !leave_pending) {
+                     leave_pending = 1;
+                     TL_ZB_TIMER_SCHEDULE(leave_and_pairCb, NULL, 500);
+                 }
+@@ -547,6 +593,16 @@ static void on_frame(const tuya_frame_t *f, uint32_t t) {
+                     sens_sent_ms = t;   /* it comes in a dump: let our acks drain first */
+                 }
+                 apply(radar_on_dp(&radar, &dp, t));
++                if (radar.v && radar.v->dp_delay && dp.type == TUYA_DP_VALUE &&
++                    dp.len == 4 && tuya_dp_u32(&dp) <= 0xffff) {
++                    if (dp.id == radar.v->dp_illuminance) {
++                        lux_age_tick = t;
++                        g_zcl_radarAttrs.lux_age_s = 0;
++                    } else if (dp.id == radar.v->dp_distance) {
++                        /* Keep reads current even when unsolicited reports are off. */
++                        g_zcl_radarAttrs.distance_cm = radar.distance_cm;
++                    }
++                }
+             }
+             break;
+         }
+@@ -603,12 +659,27 @@ void app_radar_init(void) {
+     calibration_apply();
+     tuya_parser_reset(&parser);
+     app_uart_init(UART_BAUDRATE_115200);
++#ifdef RADAR_S1_ONLY
++    /* Ask for the PID on our first poll. The S_1 cannot be counted on to
++     * replay the boot settings in response to a later DP query. */
++    probe_at_ms = 0u - PROBE_INTERVAL_MS;
++#endif
+ 
+     g_zcl_radarAttrs.sensorType = 0x00;
++    g_zcl_radarAttrs.lux_age_s = 0xffff;
++    g_zcl_illuminanceAttrs.measuredValue = 0xffff;
+     g_zcl_illuminanceAttrs.minMeasuredValue = 1;
+     g_zcl_illuminanceAttrs.maxMeasuredValue = 0xFFFE;
+ }
+ 
++void app_radar_resume(void) {
++    /* GD32 may still be requesting a new network while it has no status.
++     * ACK that request, but do not drop the existing network on resume. */
++    resume_guard = 1;
++    app_radar_init();
++    app_radar_net_status(TUYA_NET_JOINED);
++}
++
+ void app_radar_net_status(uint8_t status) {
+     if (status == net_status && status_sent_once) {
+         return;
+@@ -635,6 +706,7 @@ void app_radar_task(void) {
+     while (budget-- && app_uart_rx_byte(&b)) {
+         rx_last_ms = t;
+         if (tuya_parser_feed(&parser, b)) {
++            last_valid_ms = t;
+             alive_pending = 0;
+             alive_misses = 0;
+             on_frame(&parser.frame, t);
+@@ -642,7 +714,13 @@ void app_radar_task(void) {
+     }
+ 
+     apply(radar_tick(&radar, t));
++    lux_age_update(t);
+     sens_task(t);
+     probe(t);
+     txq_pump(t);
++    if (resume_guard && t >= 20000 && radar.v && baud_locked && status_sent_once) {
++        resume_guard = 0;
++    }
++    g_uart_connected = radar.v && baud_locked && (uint32_t)(t-last_valid_ms) < 15000;
++    g_uart_errors = parser.bad_sum + parser.too_long + app_uart_rx_dropped();
+ }
+diff --git a/firmware/src/include/app_cfg.h b/firmware/src/include/app_cfg.h
+index a379eb2..57213ed 100644
+--- a/firmware/src/include/app_cfg.h
++++ b/firmware/src/include/app_cfg.h
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ /********************************************************************************************************
+  * @file    app_cfg.h
+  *
+@@ -50,8 +51,13 @@ extern "C" {
+  */
+ 
+ #define ZCL_BASIC_MFG_NAME     {9,'R','a','d','a','r','-','Z','R','D'}
+-/* Matched by the z2m converter (z2m/zy-m100-zrd.mjs) */
++/* Local S_1 prototype. Keep the upstream build available for regression tests. */
++#define RADAR_S1_ONLY 1
++#ifdef RADAR_S1_ONLY
++#define ZCL_BASIC_MODEL_ID     {14,'Z','Y','-','M','1','0','0','-','S','1','-','Z','R','D'}
++#else
+ #define ZCL_BASIC_MODEL_ID     {13,'Z','Y','-','M','1','0','0','-','Z','R','D','_','1'}
++#endif
+ 
+ 
+ /**********************************************************************
+diff --git a/firmware/src/include/app_radar.h b/firmware/src/include/app_radar.h
+index 6f3a876..81e8184 100644
+--- a/firmware/src/include/app_radar.h
++++ b/firmware/src/include/app_radar.h
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ #ifndef SRC_INCLUDE_APP_RADAR_H_
+ #define SRC_INCLUDE_APP_RADAR_H_
+ 
+@@ -15,7 +16,15 @@
+ #define ATTRID_RADAR_TIMEOUT            0xF008  /* uint16 s                             */
+ #define ATTRID_RADAR_DIST_OFFSET        0xF009  /* int16  cm added to every distance     */
+ #define ATTRID_RADAR_DIST_SCALE         0xF00A  /* uint16 % applied before the offset    */
++#define ATTRID_RADAR_TIMEOUT_DS         0xF00B  /* S_1: fading time, deciseconds */
++#define ATTRID_RADAR_DELAY_DS           0xF00C  /* S_1: detection delay, deciseconds */
++#define ATTRID_RADAR_LUX_AGE            0xF00D  /* S_1: seconds since last DP104, read only */
+ #define ATTRID_RADAR_SAFE_MODE          0xF00F  /* uint8  1 = started without radar code */
++#define ATTRID_RADAR_RESUME             0xF010  /* uint8  single command, write 1 */
++#define ATTRID_RADAR_UPTIME             0xF011  /* uint32 seconds */
++#define ATTRID_RADAR_BOOTS              0xF012  /* uint8 streak at boot, saturated at 5 */
++#define ATTRID_RADAR_UART_CONNECTED     0xF013  /* uint8 valid PID + recent UART traffic */
++#define ATTRID_RADAR_UART_ERRORS        0xF014  /* uint32 bad checksum + oversize + dropped bytes */
+ 
+ #define RADAR_DEFAULT_DIST_INTERVAL     0       /* the flood source stays off unless asked for */
+ #define RADAR_DEFAULT_DIST_DEADBAND     25
+@@ -34,6 +43,9 @@ typedef struct {
+     uint16_t range_min_cm;
+     uint16_t range_max_cm;
+     uint16_t timeout_s;
++    uint16_t timeout_ds;
++    uint16_t delay_ds;
++    uint16_t lux_age_s;
+     int16_t  dist_offset_cm;
+     uint16_t dist_scale_pct;
+ } zcl_radarAttr_t;
+@@ -47,6 +59,10 @@ typedef struct {
+ extern zcl_radarAttr_t       g_zcl_radarAttrs;
+ extern zcl_illuminanceAttr_t g_zcl_illuminanceAttrs;
+ extern uint8_t               g_safe_mode;
++extern uint8_t g_resume_request, g_start_count, g_uart_connected;
++extern uint32_t g_uptime_s, g_uart_errors;
++void app_request_resume(void);
++void app_radar_resume(void);
+ 
+ void app_radar_init(void);
+ void app_radar_task(void);
+diff --git a/firmware/src/include/boot_control.h b/firmware/src/include/boot_control.h
+new file mode 100644
+index 0000000..05b42cd
+--- /dev/null
++++ b/firmware/src/include/boot_control.h
+@@ -0,0 +1,69 @@
++/* Lab2. Included once by app_main.c, and by the standalone host tests. */
++#pragma once
++#define SAFE_MODE_BOOTS 5
++#define SAFE_MODE_STABLE_S 1800u
++uint8_t g_safe_mode, g_resume_request, g_start_count;
++uint32_t g_uptime_s;
++static uint32_t uptime_tick, stable_since, requested_tick;
++static uint8_t resume_pending, clear_due;
++
++static uint8_t boot_read(void) {
++    uint8_t n = 0;
++    if (nv_flashReadNew(1, NV_MODULE_APP, NV_ITEM_APP_BOOT_CNT, 1, &n) != NV_SUCC || n == 0xff)
++        return 0;
++    return n;
++}
++
++static uint8_t boot_save(uint8_t n) {
++    return nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_BOOT_CNT, 1, &n) == NV_SUCC;
++}
++
++static void safe_mode_check(void) {
++    uint8_t n = boot_read();
++    g_start_count = n < SAFE_MODE_BOOTS ? n + 1 : SAFE_MODE_BOOTS;
++    g_safe_mode = g_start_count >= SAFE_MODE_BOOTS;
++    if (n != g_start_count) boot_save(g_start_count);
++    uptime_tick = clock_time();
++    g_uptime_s = stable_since = 0;
++    resume_pending = g_resume_request = 0;
++    clear_due = 1;
++}
++
++static uint8_t can_resume(void) {
++    return g_safe_mode && zb_isDeviceJoinedNwk() && !zb_isDeviceFactoryNew() &&
++           bdb_isIdle() && zcl_attr_imageUpgradeStatus == 0;
++}
++
++void app_request_resume(void) {
++    if (!resume_pending && can_resume()) {
++        requested_tick = clock_time();
++        resume_pending = 1;
++    }
++}
++
++static void boot_poll(void) {
++    uint32_t now = clock_time();
++    uint32_t second = (uint32_t)sys_tick_per_us * 1000000u;
++    while ((uint32_t)(now - uptime_tick) >= second) {
++        uptime_tick += second;
++        g_uptime_s++;
++    }
++    if (resume_pending && (uint32_t)(now - requested_tick) >= second / 2) {
++        resume_pending = 0;
++        if (can_resume()) {
++            /* The normal 30 min timeout may already have cleared NV. A failed
++             * manual attempt must still boot in recovery on the next reset. */
++            if (boot_read() != SAFE_MODE_BOOTS && !boot_save(SAFE_MODE_BOOTS)) return;
++            if (boot_read() != SAFE_MODE_BOOTS) return;
++            stable_since = g_uptime_s;
++            clear_due = 1;
++            app_radar_resume();
++            g_safe_mode = 0;
++        }
++    }
++    if (clear_due && g_uptime_s - stable_since >= SAFE_MODE_STABLE_S &&
++        zcl_attr_imageUpgradeStatus == 0) {
++        clear_due = 0;
++        boot_save(0);
++    }
++}
+diff --git a/firmware/src/include/version_cfg.h b/firmware/src/include/version_cfg.h
+index b561927..a7b4343 100644
+--- a/firmware/src/include/version_cfg.h
++++ b/firmware/src/include/version_cfg.h
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ /********************************************************************************************************
+  * @file    version_cfg.h
+  *
+@@ -43,7 +44,7 @@
+ 
+ #define APP_RELEASE                         0x10        //app release 1.0
+ #ifndef APP_BUILD
+-#define APP_BUILD                           0x06        //app build 06, full version - v1.0.06
++#define APP_BUILD                           0x07        // v1.0.07, lab2
+ #endif
+ 
+ #define STACK_RELEASE                       0x30        //stack release 3.0
+@@ -106,7 +107,8 @@
+ #define SLACKY_MANUF_CODE           0x6565
+ #define MANUFACTURER_CODE_TELINK    SLACKY_MANUF_CODE//Custom ID
+ /* Unique per product so z2m never offers a slacky thermostat image to the radar (or back) */
+-#define	IMAGE_TYPE					0x5244
++/* S_1 only, also used by the assembly startup which omits app_cfg.h. */
++#define IMAGE_TYPE                  0x5331
+ #define	FILE_VERSION				((APP_RELEASE << 24) | (APP_BUILD << 16) | (STACK_RELEASE << 8) | STACK_BUILD)
+ 
+ /* Pre-compiled link configuration. */
+diff --git a/firmware/src/radar.c b/firmware/src/radar.c
+index 6022cfa..596c438 100644
+--- a/firmware/src/radar.c
++++ b/firmware/src/radar.c
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ #include "radar.h"
+ 
+ /*
+@@ -80,6 +81,27 @@ static const radar_variant_t variants[] = {
+         .timeout_max_s  = 1500,
+         .timeout_raw_per_s = 10,
+     },
++    /* ZY-M100-S_1. DP 105 is the only occupancy signal. Both timers preserve
++     * the MCU's 0.1 s units, including a 0.5 s minimum for fading time. */
++    {
++        .pid            = "sxm7l9xa",
++        .dp_state       = RADAR_DP_NONE,
++        .dp_presence    = 105,
++        .dp_distance    = 109,
++        .dp_illuminance = 104,
++        .dp_move_sens   = 106,
++        .dp_pres_sens   = RADAR_DP_NONE,
++        .dp_range_min   = 108,
++        .dp_range_max   = 107,
++        .dp_timeout     = 110,
++        .dp_delay       = 111,
++        .distance_mm    = 10,
++        .distance_none  = 0,
++        .range_mm       = 10,
++        .sens_max       = 9,
++        .range_max_cm   = 950,
++        .timeout_raw_per_s = 10,
++    },
+ };
+ 
+ const radar_variant_t *radar_variant_find(const char *pid) {
+@@ -205,21 +227,50 @@ static uint16_t set_u16(uint16_t *field, uint32_t v, uint16_t bit, radar_t *r) {
+     return bit;
+ }
+ 
++/* Validate before narrowing a value or treating it as a new occupancy event.
++ * The UI step is not a wire constraint (e.g. the upper limit is 950 cm). */
++static int s1_valid_value(const radar_variant_t *v, uint8_t id, uint32_t val) {
++    if (id == v->dp_presence) {
++        return val <= 1;
++    }
++    if (id == v->dp_move_sens) {
++        return val <= v->sens_max;
++    }
++    if (id == v->dp_range_min || id == v->dp_range_max) {
++        return val <= v->range_max_cm;
++    }
++    if (id == v->dp_timeout) {
++        return val >= 5 && val <= 15000;
++    }
++    if (id == v->dp_delay) {
++        return val <= 100;
++    }
++    return (id == v->dp_distance || id == v->dp_illuminance) && val <= 0xFFFF;
++}
++
+ uint16_t radar_on_dp(radar_t *r, const tuya_dp_t *dp, uint32_t now_ms) {
+     const radar_variant_t *v = r->v;
+     uint16_t chg = 0;
+     uint32_t val;
+ 
+-    if (!v || dp->len == 0 || dp->len > 4) {
++    if (!v || !dp || !dp->val || dp->len == 0 || dp->len > 4) {
+         return 0;
+     }
+ 
+     r->dp_frames++;
+     val = tuya_dp_u32(dp);
++    if (v->dp_delay != RADAR_DP_NONE) {
++        int presence = dp->id == v->dp_presence;
++        if (dp->type != (presence ? TUYA_DP_ENUM : TUYA_DP_VALUE) ||
++            dp->len != (presence ? 1 : 4) || !s1_valid_value(v, dp->id, val)) {
++            r->dp_dropped++;
++            return 0;
++        }
++    }
+ 
+     if (v->dp_presence != RADAR_DP_NONE && dp->id == v->dp_presence) {
+         chg = set_u8(&r->presence, val ? 1 : 0, RADAR_CHG_PRESENCE, r);
+-    } else if (dp->id == v->dp_state) {
++    } else if (v->dp_state != RADAR_DP_NONE && dp->id == v->dp_state) {
+         chg = set_u8(&r->state, val, RADAR_CHG_STATE, r);
+         /* MCUs without a presence DP (ya4ft0w4): presence is any state but "none" */
+         if (v->dp_presence == RADAR_DP_NONE) {
+@@ -257,6 +308,10 @@ uint16_t radar_on_dp(radar_t *r, const tuya_dp_t *dp, uint32_t now_ms) {
+         chg = set_u16(&r->range_min_cm, val * v->range_mm / 10, RADAR_CHG_RANGE_MIN, r);
+     } else if (dp->id == v->dp_range_max) {
+         chg = set_u16(&r->range_max_cm, val * v->range_mm / 10, RADAR_CHG_RANGE_MAX, r);
++    } else if (v->dp_delay != RADAR_DP_NONE && dp->id == v->dp_delay) {
++        chg = set_u16(&r->delay_ds, val, RADAR_CHG_DELAY_DS, r);
++    } else if (v->dp_delay != RADAR_DP_NONE && dp->id == v->dp_timeout) {
++        chg = set_u16(&r->timeout_ds, val, RADAR_CHG_TIMEOUT_DS, r);
+     } else if (dp->id == v->dp_timeout) {
+         /* qasjif9e reports DP 102 in deci-seconds, the others in seconds */
+         chg = set_u16(&r->timeout_s, val / (v->timeout_raw_per_s ? v->timeout_raw_per_s : 1),
+@@ -301,16 +356,27 @@ size_t radar_build_setting(const radar_t *r, radar_setting_t s, uint32_t value,
+             raw = clamp(value, 0, v->range_max_cm) * 10 / v->range_mm;
+             break;
+         case RADAR_SET_TIMEOUT:
++            if (v->dp_delay != RADAR_DP_NONE) {
++                return 0;
++            }
+             dp = v->dp_timeout;
+             /* qasjif9e expects DP 102 in deci-seconds */
+             raw = clamp(value, v->timeout_min_s, v->timeout_max_s)
+                   * (v->timeout_raw_per_s ? v->timeout_raw_per_s : 1);
+             break;
++        case RADAR_SET_TIMEOUT_DS:
++        case RADAR_SET_DELAY_DS:
++            if (v->dp_delay == RADAR_DP_NONE) {
++                return 0;
++            }
++            dp = s == RADAR_SET_TIMEOUT_DS ? v->dp_timeout : v->dp_delay;
++            raw = value;
++            break;
+         default:
+             return 0;
+     }
+ 
+-    if (dp == RADAR_DP_NONE) {
++    if (dp == RADAR_DP_NONE || (v->dp_delay != RADAR_DP_NONE && !s1_valid_value(v, dp, value))) {
+         return 0;
+     }
+ 
+diff --git a/firmware/src/radar.h b/firmware/src/radar.h
+index 96cd6ef..69fe2a4 100644
+--- a/firmware/src/radar.h
++++ b/firmware/src/radar.h
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ /*
+  * Radar model: turns the GD32's DP reports into attribute values and decides what is worth
+  * sending over Zigbee. This is where the flood gets cut:
+@@ -22,8 +23,11 @@
+ #define RADAR_CHG_RANGE_MAX     0x0040
+ #define RADAR_CHG_TIMEOUT       0x0080
+ #define RADAR_REPORT_DISTANCE   0x0100  /* send dist_report_cm now */
++#define RADAR_CHG_TIMEOUT_DS    0x0200
++#define RADAR_CHG_DELAY_DS      0x0400
+ #define RADAR_CHG_SETTINGS      (RADAR_CHG_MOVE_SENS | RADAR_CHG_PRES_SENS | RADAR_CHG_RANGE_MIN | \
+-                                 RADAR_CHG_RANGE_MAX | RADAR_CHG_TIMEOUT)
++                                 RADAR_CHG_RANGE_MAX | RADAR_CHG_TIMEOUT | RADAR_CHG_TIMEOUT_DS | \
++                                 RADAR_CHG_DELAY_DS)
+ 
+ #define RADAR_STATE_NONE        0
+ #define RADAR_STATE_PRESENCE    1
+@@ -43,13 +47,15 @@ typedef enum {
+     RADAR_SET_RANGE_MIN,        /* cm */
+     RADAR_SET_RANGE_MAX,        /* cm */
+     RADAR_SET_TIMEOUT,          /* s */
++    RADAR_SET_TIMEOUT_DS,       /* S_1 fading time, tenths of a second */
++    RADAR_SET_DELAY_DS,         /* S_1 detection delay, tenths of a second */
+ } radar_setting_t;
+ 
+ /* DP map of one hardware variant, keyed by the product ID the GD32 reports */
+ typedef struct {
+     const char *pid;
+     uint8_t dp_state;           /* enum none/presence/move */
+-    uint8_t dp_presence;        /* bool */
++    uint8_t dp_presence;        /* bool, or a 0/1 enum on S_1 */
+     uint8_t dp_distance;        /* value */
+     uint8_t dp_illuminance;     /* value, lux */
+     uint8_t dp_move_sens;       /* value */
+@@ -57,6 +63,7 @@ typedef struct {
+     uint8_t dp_range_min;       /* value */
+     uint8_t dp_range_max;       /* value */
+     uint8_t dp_timeout;         /* value, raw timeout units */
++    uint8_t dp_delay;           /* S_1 only, both timers use deciseconds */
+     uint8_t distance_mm;        /* mm per raw distance unit */
+     int8_t  distance_none;      /* raw distance at or below this = no target */
+     uint8_t range_mm;           /* mm per raw range unit */
+@@ -80,6 +87,8 @@ typedef struct {
+     uint16_t range_min_cm;
+     uint16_t range_max_cm;
+     uint16_t timeout_s;
++    uint16_t timeout_ds;
++    uint16_t delay_ds;
+     uint16_t known;             /* RADAR_CHG_* bits of values seen at least once */
+ 
+     /* module-side settings (kept in NV by the glue) */
+@@ -111,8 +120,8 @@ void     radar_set_distance_calibration(radar_t *r, int16_t offset_cm, uint16_t
+  * (possibly rounded or rejected) must overwrite it even if it equals what we had before. */
+ void     radar_invalidate(radar_t *r, uint16_t bits);
+ 
+-/* Turn a setting written over Zigbee into a DP unit for cmd 0x04 (value is clamped to what the
+- * variant accepts). Returns bytes written, 0 if the variant has no such DP. */
++/* Turn a Zigbee setting into a DP unit for cmd 0x04. S_1 rejects out-of-range values;
++ * the other variants clamp them. Returns bytes written, 0 for invalid/unsupported writes. */
+ size_t   radar_build_setting(const radar_t *r, radar_setting_t s, uint32_t value, uint8_t *buf, size_t cap);
+ 
+ /* ZCL illuminance MeasuredValue = 10000 * log10(lux) + 1, 0 for 0 lux */
+diff --git a/firmware/src/zcl_appCb.c b/firmware/src/zcl_appCb.c
+index 3b87cf8..105e814 100644
+--- a/firmware/src/zcl_appCb.c
++++ b/firmware/src/zcl_appCb.c
+@@ -8,7 +8,9 @@ static ev_timer_event_t *identifyTimerEvt = NULL;
+ #endif
+ 
+ #ifdef ZCL_WRITE
+-static void app_zclWriteReqCmd(uint8_t endPoint, uint16_t clusterId, zclWriteCmd_t *pWriteReqCmd) {
++static void app_zclWriteReqCmd(uint8_t endPoint, uint16_t clusterId, zclIncoming_t *incoming) {
++    zclWriteCmd_t *pWriteReqCmd = incoming->attrCmd;
++    if (!pWriteReqCmd) return;
+     zclWriteRec_t *rec = pWriteReqCmd->attrList;
+ 
+     if (endPoint != APP_ENDPOINT1 || clusterId != ZCL_CLUSTER_MS_OCCUPANCY_SENSING) {
+@@ -16,8 +18,19 @@ static void app_zclWriteReqCmd(uint8_t endPoint, uint16_t clusterId, zclWriteCmd
+     }
+ 
+     /* the SDK has already stored the values; act on them */
++    uint8_t request = g_resume_request;
++    g_resume_request = 0;
+     for (uint8_t i = 0; i < pWriteReqCmd->numAttr; i++) {
+-        app_radar_attr_written(rec[i].attrID);
++        if (rec[i].attrID != ATTRID_RADAR_RESUME) {
++            app_radar_attr_written(rec[i].attrID);
++        } else if (request == 1 && incoming->hdr.cmd == ZCL_CMD_WRITE &&
++                   incoming->hdr.frmCtrl.bf.dir == ZCL_FRAME_CLIENT_SERVER_DIR &&
++                   !incoming->hdr.frmCtrl.bf.manufSpec && incoming->dataLen == 4 &&
++                   UNICAST_MSG(incoming->msg) && incoming->msg->indInfo.src_short_addr == 0 &&
++                   pWriteReqCmd->numAttr == 1 && rec[i].dataType == ZCL_DATA_TYPE_UINT8 &&
++                   rec[i].attrData && rec[i].attrData[0] == 1) {
++            app_request_resume();
++        }
+     }
+ }
+ #endif
+@@ -31,7 +44,7 @@ void app_zclProcessIncomingMsg(zclIncoming_t *pInHdlrMsg) {
+         case ZCL_CMD_WRITE:
+         case ZCL_CMD_WRITE_UNDIVIDED:
+         case ZCL_CMD_WRITE_NO_RSP:
+-            app_zclWriteReqCmd(endPoint, cluster, pInHdlrMsg->attrCmd);
++            app_zclWriteReqCmd(endPoint, cluster, pInHdlrMsg);
+             break;
+ #endif
+         default:
+diff --git a/firmware/tests/Makefile b/firmware/tests/Makefile
+index 6246908..fa2bb18 100644
+--- a/firmware/tests/Makefile
++++ b/firmware/tests/Makefile
+@@ -1,3 +1,4 @@
++# Modified for the experimental ZY-M100-S_1 host port.
+ # Host tests. `make` runs everything except the long libFuzzer run; deps come from tools/setup.sh.
+ CC      ?= gcc
+ SAN     := -fsanitize=address,undefined
+@@ -7,7 +8,7 @@ DEPS    := $(ROOT)/.deps
+ SDK     := $(DEPS)/tl_zigbee_sdk
+ STOCK   := $(DEPS)/dumps/stock_zt3l_aoclfnxz.bin
+ GD32    := $(DEPS)/dumps/ZY-M100-24GV2_TZE204_7gclukjs.bin
+-IMAGE   := ../out/zy_m100_zrd.bin
++IMAGE   := ../out/zy_m100_s1_experimental.bin
+ B       := build
+ 
+ CORE    := ../src/tuya_mcu.c ../src/radar.c
+@@ -22,8 +23,14 @@ $(B):
+ unit: | $(B)
+ 	$(CC) $(CFLAGS) -o $(B)/test_core test_core.c $(CORE)
+ 	$(CC) $(CFLAGS) -Wno-unused-parameter -Istubs -I../src/include -o $(B)/test_glue test_glue.c $(GLUE)
++	$(CC) $(CFLAGS) -Wno-unused-parameter -DRADAR_S1_ONLY -Istubs -I../src/include -o $(B)/test_s1 test_s1.c $(GLUE)
++	$(CC) $(CFLAGS) -Wno-unused-parameter -DRADAR_S1_ONLY -Istubs -I../src/include -o $(B)/test_s1_2hz test_s1_2hz.c $(GLUE)
++	$(CC) $(CFLAGS) -Wno-unused-parameter -DRADAR_S1_ONLY -Istubs -I../src/include -o $(B)/test_s1_resume test_s1_resume.c $(GLUE)
+ 	$(B)/test_core
+ 	cd $(B) && ./test_glue
++	$(B)/test_s1
++	$(B)/test_s1_2hz
++	$(B)/test_s1_resume
+ 
+ # power cuts / watchdog resets during the stock -> custom handoff, on a real stock dump
+ handoff: $(IMAGE) | $(B)
+diff --git a/firmware/tests/handoff/test_s1_wired.c b/firmware/tests/handoff/test_s1_wired.c
+new file mode 100644
+index 0000000..9c5426c
+--- /dev/null
++++ b/firmware/tests/handoff/test_s1_wired.c
+@@ -0,0 +1,55 @@
++/* Host-only check for the S_1. No physical I/O. Both inputs are read-only.
++ * The upstream harness covers OTA moves. This one models a short direct
++ * image at address 0, plus an immediate restore BEFORE any Zigbee NV writes.
++ * The ROM selection and first-boot decision are models, not CPU emulation. */
++#define main upstream_power_cut_tests
++#include "test_handoff.c"
++#undef main
++
++static int read_exact(const char *file, u8 *dest, size_t count) {
++    FILE *f = fopen(file, "rb");
++    if (!f) return 0;
++    int ok = fread(dest, 1, count, f) == count && fgetc(f) == EOF;
++    fclose(f);
++    return ok;
++}
++
++static void program(const u8 *data, u32 len) {
++    for (u32 a = 0; a < len; a += 4096) ram_code_flash_erase_sector(a);
++    for (u32 a = 0; a < len; a += 256) {
++        u32 n = len - a;
++        if (n > 256) n = 256;
++        ram_code_flash_write_page(a, n, (u8 *)data+a);
++    }
++}
++
++int main(int argc, char **argv) {
++    if (argc != 3 || !read_exact(argv[1], base_flash, FLASH_SIZE)) return 2;
++    FILE *f = fopen(argv[2], "rb");
++    if (!f || fseek(f, 0, SEEK_END)) return 2;
++    long length = ftell(f);
++    fclose(f);
++    if (length <= 0x800c || length > 0x38000) return 3;
++    img_len = (u32)length;
++    img = malloc(img_len);
++    if (!img || !read_exact(argv[2], img, img_len)) return 3;
++    if (memcmp(base_flash+8,"KNLT",4) || memcmp(base_flash+0x8008,"KNLT",4)) return 4;
++    memcpy(tuya_boot, base_flash, sizeof(tuya_boot));
++    memcpy(flash, base_flash, FLASH_SIZE);
++    program(img, img_len);
++    u32 rounded = (img_len+4095u) & ~4095u;
++    if (memcmp(flash, img, img_len) || memcmp(flash+rounded, base_flash+rounded, FLASH_SIZE-rounded)) return 5;
++    long prior = ops;
++    for (rom_has_80000=0; rom_has_80000<=1; rom_has_80000++) {
++        int boots;
++        if (run_device(&boots) != 1 || boots != 1 || prior != ops) return 6;
++    }
++    if (memcmp(flash+0xfe000, base_flash+0xfe000, 8192)) return 7;
++    printf("Wired model: %u bytes, %u sectors, no handoff writes, upper flash unchanged.\n",
++           (unsigned)img_len, (unsigned)(rounded/4096));
++    program(base_flash, rounded);
++    if (memcmp(flash, base_flash, FLASH_SIZE)) return 8;
++    printf("Model restore before runtime NV: all 1048576 bytes match. PASS\n");
++    free(img);
++    return 0;
++}
+diff --git a/firmware/tests/s1.frames b/firmware/tests/s1.frames
+new file mode 100644
+index 0000000..7832485
+--- /dev/null
++++ b/firmware/tests/s1.frames
+@@ -0,0 +1,251 @@
++0 55aa02000101001d7b2270223a2273786d376c397861222c2276223a22352e382e31227d01b6
++1350 55aa0200020600086d0200040000000084
++2150 55aa0200030600086d0200040000000085
++2550 55aa0200040600086d0200040000000086
++3350 55aa0200050600086d0200040000000087
++4150 55aa0200060600086d0200040000000088
++4550 55aa0200070600086d0200040000000089
++5350 55aa0200080600086d020004000000008a
++6150 55aa0200090600086d020004000000008b
++6550 55aa02000a0600086d020004000000008c
++7350 55aa02000b0600086d020004000000008d
++8150 55aa02000c0600086d020004000000008e
++8550 55aa02000d0600086d020004000000008f
++9350 55aa02000e0600086d0200040000000090
++10150 55aa02000f0600086d0200040000000091
++10550 55aa0200100600086d0200040000000092
++11000 55aa02001106000569040001018c
++11350 55aa0200120600086d020004000000d266
++12150 55aa0200130600086d020004000000d368
++13350 55aa0200140600086d020004000000d46a
++14150 55aa0200150600086d020004000000d56c
++15350 55aa0200160600086d020004000000d66e
++16150 55aa0200170600086d020004000000d770
++17350 55aa0200180600086d020004000000d872
++18150 55aa0200190600086d020004000000d974
++19350 55aa02001a0600086d020004000000da76
++20150 55aa02001b0600086d020004000000db78
++21350 55aa02001c0600086d020004000000dc7a
++22150 55aa02001d0600086d020004000000dd7c
++23350 55aa02001e0600086d020004000000de7e
++24150 55aa02001f0600086d020004000000df80
++25350 55aa0200200600086d020004000000e082
++26150 55aa0200210600086d020004000000e184
++27350 55aa0200220600086d020004000000e286
++28150 55aa0200230600086d020004000000e388
++29350 55aa0200240600086d020004000000e48a
++30150 55aa0200250600086d020004000000e58c
++31350 55aa0200260600086d020004000000e68e
++32150 55aa0200270600086d020004000000e790
++33350 55aa0200280600086d020004000000e892
++34150 55aa020029060008680200040000008228
++34150 55aa02002a0600086d020004000000e995
++35350 55aa02002b0600086d020004000000ea97
++36150 55aa02002c0600086d020004000000eb99
++37350 55aa02002d0600086d020004000000ec9b
++38150 55aa02002e0600086d020004000000ed9d
++39350 55aa02002f0600086d020004000000ee9f
++40150 55aa0200300600086d020004000000efa1
++41350 55aa0200310600086d020004000000f0a3
++42150 55aa0200320600086d020004000000f1a5
++43350 55aa0200330600086d020004000000f2a7
++44150 55aa0200340600086d020004000000f3a9
++45350 55aa0200350600086d020004000000f4ab
++46150 55aa0200360600086d020004000000f5ad
++47350 55aa0200370600086d020004000000f6af
++48150 55aa0200380600086d020004000000f7b1
++49350 55aa0200390600086d020004000000f8b3
++50150 55aa02003a0600086d020004000000f9b5
++51350 55aa02003b0600086d020004000000c885
++52150 55aa02003c0600086d020004000000c987
++53350 55aa02003d0600086d020004000000ca89
++54150 55aa02003e0600086d020004000000cb8b
++55350 55aa02003f0600086d020004000000cc8d
++56150 55aa0200400600086d020004000000cd8f
++57350 55aa0200410600086d020004000000ce91
++58150 55aa0200420600086d020004000000cf93
++59350 55aa0200430600086d020004000000d095
++60150 55aa0200440600086d020004000000d197
++61350 55aa0200450600086d020004000000d299
++62150 55aa0200460600086d020004000000d39b
++63350 55aa0200470600086d020004000000d49d
++64150 55aa0200480600086d020004000000d59f
++65350 55aa0200490600086d020004000000d6a1
++66150 55aa02004a0600086d020004000000d7a3
++67350 55aa02004b0600086d020004000000d8a5
++68150 55aa02004c0600086d020004000000d9a7
++69350 55aa02004d0600086d020004000000daa9
++70150 55aa02004e0600086d020004000000dbab
++71350 55aa02004f0600086d020004000000dcad
++72150 55aa0200500600086d020004000000ddaf
++73350 55aa0200510600086d020004000000deb1
++74150 55aa0200520600086d020004000000dfb3
++75350 55aa0200530600086d020004000000e0b5
++76150 55aa0200540600086d020004000000e1b7
++77350 55aa0200550600086d020004000000e2b9
++78150 55aa0200560600086d020004000000e3bb
++79150 55aa0200570600086802000400000002d6
++79350 55aa0200580600086d020004000000e4be
++80150 55aa0200590600086d020004000000e5c0
++81350 55aa02005a0600086d020004000000e6c2
++82150 55aa02005b0600086d020004000000e7c4
++83350 55aa02005c0600086d020004000000e8c6
++84150 55aa02005d0600086d020004000000e9c8
++85350 55aa02005e0600086d020004000000eaca
++86150 55aa02005f0600086d020004000000ebcc
++87350 55aa0200600600086d020004000000ecce
++88150 55aa0200610600086d020004000000edd0
++89350 55aa0200620600086d020004000000eed2
++90150 55aa0200630600086d020004000000efd4
++91000 55aa0200640600056904000100de
++91350 55aa0200650600086d02000400000000e7
++92150 55aa0200660600086d02000400000000e8
++92550 55aa0200670600086d02000400000000e9
++93350 55aa0200680600086d02000400000000ea
++94150 55aa0200690600086d02000400000000eb
++94550 55aa02006a0600086d02000400000000ec
++95350 55aa02006b0600086d02000400000000ed
++96150 55aa02006c0600086d02000400000000ee
++96550 55aa02006d0600086d02000400000000ef
++97350 55aa02006e0600086d02000400000000f0
++98150 55aa02006f0600086d02000400000000f1
++98550 55aa0200700600086d02000400000000f2
++99350 55aa0200710600086d02000400000000f3
++100150 55aa0200720600086d02000400000000f4
++100550 55aa0200730600086d02000400000000f5
++101350 55aa0200740600086d02000400000000f6
++102000 55aa0200750600086b020004000001d1c7
++102000 55aa0200760600086a02000400000005fa
++102000 55aa0200770600086c02000400000000f8
++102000 55aa0200780600086f02000400000000fc
++102000 55aa0200790600086e0200040000002d29
++102000 55aa02007a0600086d02000400000000fc
++102000 55aa02007b0600056904000100f5
++102200 55aa02007c0600086802000400000002fb
++102350 55aa02007d0600086d02000400000000ff
++103150 55aa02007e0600086d0200040000000000
++103550 55aa02007f0600086d0200040000000001
++104350 55aa0200800600086d0200040000000002
++105150 55aa0200810600086d0200040000000003
++105550 55aa0200820600086d0200040000000004
++106350 55aa0200830600086d0200040000000005
++107150 55aa0200840600086d0200040000000006
++107550 55aa0200850600086d0200040000000007
++108350 55aa0200860600086d0200040000000008
++109150 55aa0200870600086d0200040000000009
++109550 55aa0200880600086d020004000000000a
++110350 55aa0200890600086d020004000000000b
++111150 55aa02008a0600086d020004000000000c
++111550 55aa02008b0600086d020004000000000d
++112350 55aa02008c0600086d020004000000000e
++113000 55aa02008d0600086b020004000001d1df
++113000 55aa02008e0600086a0200040000000512
++113000 55aa02008f0600086c0200040000000010
++113000 55aa0200900600086f0200040000000014
++113000 55aa0200910600086e0200040000002d41
++113000 55aa0200920600086d0200040000000014
++113000 55aa02009306000569040001000d
++113200 55aa020094060008680200040000000213
++113350 55aa0200950600086d0200040000000017
++114150 55aa0200960600086d0200040000000018
++114550 55aa0200970600086d0200040000000019
++115350 55aa0200980600086d020004000000001a
++116150 55aa0200990600086d020004000000001b
++116550 55aa02009a0600086d020004000000001c
++117350 55aa02009b0600086d020004000000001d
++118150 55aa02009c0600086d020004000000001e
++118550 55aa02009d0600086d020004000000001f
++119350 55aa02009e0600086d0200040000000020
++120150 55aa02009f0600086d0200040000000021
++120550 55aa0200a00600086d0200040000000022
++121350 55aa0200a10600086d0200040000000023
++122150 55aa0200a20600086d0200040000000024
++122550 55aa0200a30600086d0200040000000025
++123350 55aa0200a40600086d0200040000000026
++124000 55aa0200a50600086b020004000001d1f7
++124000 55aa0200a60600086a020004000000052a
++124000 55aa0200a70600086c0200040000000028
++124000 55aa0200a80600086f020004000000002c
++124000 55aa0200a90600086e0200040000002d59
++124000 55aa0200aa0600086d020004000000002c
++124000 55aa0200ab060005690400010025
++124200 55aa0200ac06000868020004000000022b
++124350 55aa0200ad0600086d020004000000002f
++125150 55aa0200ae0600086d0200040000000030
++125550 55aa0200af0600086d0200040000000031
++126350 55aa0200b00600086d0200040000000032
++127150 55aa0200b10600086d0200040000000033
++127550 55aa0200b20600086d0200040000000034
++128350 55aa0200b30600086d0200040000000035
++129150 55aa0200b40600086d0200040000000036
++129550 55aa0200b50600086d0200040000000037
++130350 55aa0200b60600086d0200040000000038
++131150 55aa0200b70600086d0200040000000039
++131550 55aa0200b80600086d020004000000003a
++132350 55aa0200b90600086d020004000000003b
++133150 55aa0200ba0600086d020004000000003c
++133550 55aa0200bb0600086d020004000000003d
++134350 55aa0200bc0600086d020004000000003e
++135000 55aa0200bd0600086b020004000001d10f
++135000 55aa0200be0600086a0200040000000542
++135000 55aa0200bf0600086c0200040000000040
++135000 55aa0200c00600086f0200040000000044
++135000 55aa0200c10600086e0200040000002d71
++135000 55aa0200c20600086d0200040000000044
++135000 55aa0200c306000569040001003d
++135200 55aa0200c4060008680200040000000243
++135350 55aa0200c50600086d0200040000000047
++136150 55aa0200c60600086d0200040000000048
++136550 55aa0200c70600086d0200040000000049
++137350 55aa0200c80600086d020004000000004a
++138150 55aa0200c90600086d020004000000004b
++138550 55aa0200ca0600086d020004000000004c
++139350 55aa0200cb0600086d020004000000004d
++140150 55aa0200cc0600086d020004000000004e
++140550 55aa0200cd0600086d020004000000004f
++141350 55aa0200ce0600086d0200040000000050
++142150 55aa0200cf0600086d0200040000000051
++142550 55aa0200d00600086d0200040000000052
++143350 55aa0200d10600086d0200040000000053
++144150 55aa0200d20600086d0200040000000054
++144550 55aa0200d30600086d0200040000000055
++145350 55aa0200d40600086d0200040000000056
++146000 55aa0200d50600086b020004000001d127
++146000 55aa0200d60600086a020004000000055a
++146000 55aa0200d70600086c0200040000000058
++146000 55aa0200d80600086f020004000000005c
++146000 55aa0200d90600086e0200040000002d89
++146000 55aa0200da0600086d020004000000005c
++146000 55aa0200db060005690400010055
++146200 55aa0200dc06000868020004000000025b
++146350 55aa0200dd0600086d020004000000005f
++147150 55aa0200de0600086d0200040000000060
++147550 55aa0200df0600086d0200040000000061
++148350 55aa0200e00600086d0200040000000062
++149150 55aa0200e10600086d0200040000000063
++149550 55aa0200e20600086d0200040000000064
++150350 55aa0200e30600086d0200040000000065
++151150 55aa0200e40600086d0200040000000066
++151550 55aa0200e50600086d0200040000000067
++152350 55aa0200e60600086d0200040000000068
++153150 55aa0200e70600086d0200040000000069
++153550 55aa0200e80600086d020004000000006a
++154350 55aa0200e90600086d020004000000006b
++155150 55aa0200ea0600086d020004000000006c
++155550 55aa0200eb0600086d020004000000006d
++156350 55aa0200ec0600086d020004000000006e
++157000 55aa0200ed0600086b020004000001d13f
++157000 55aa0200ee0600086a0200040000000572
++157000 55aa0200ef0600086c0200040000000070
++157000 55aa0200f00600086f0200040000000074
++157000 55aa0200f10600086e0200040000002da1
++157000 55aa0200f20600086d0200040000000074
++157000 55aa0200f306000569040001006d
++157200 55aa0200f4060008680200040000000273
++157350 55aa0200f50600086d0200040000000077
++158150 55aa0200f60600086d0200040000000078
++158550 55aa0200f70600086d0200040000000079
++159350 55aa0200f80600086d020004000000007a
++160150 55aa0200f90600086d020004000000007b
++160550 55aa0200fa0600086d020004000000007c
++161350 55aa0200fb0600086d020004000000007d
+diff --git a/firmware/tests/test_core.c b/firmware/tests/test_core.c
+index 4f654e0..18e1b68 100644
+--- a/firmware/tests/test_core.c
++++ b/firmware/tests/test_core.c
+@@ -1,3 +1,4 @@
++/* Modified for the experimental ZY-M100-S_1 host port. */
+ /* Host unit tests for the SDK-free core: tuya_mcu.c and radar.c.  Build and run: make -C tests */
+ #include <stdio.h>
+ #include <string.h>
+@@ -56,7 +57,7 @@ static void test_build_and_parse(void) {
+ }
+ 
+ static void test_parser_resync(void) {
+-    tuya_parser_t p;
++    tuya_parser_t p = {0}; /* reset preserves cumulative diagnostic counters */
+     uint8_t buf[64], stream[256];
+     size_t n, s = 0;
+ 
+@@ -565,6 +566,94 @@ static void test_s2(void) {
+     CHECK_EQ(r.range_min_cm, 75);
+ }
+ 
++static void test_s1(void) {
++    radar_t r;
++    uint8_t st[8], buf[8];
++    tuya_dp_t dp;
++    const radar_variant_t *v = radar_variant_find("sxm7l9xa");
++    CHECK(v != NULL);
++    if (!v) return;
++    CHECK(radar_variant_find("sxm7l9xaX") == NULL);
++    CHECK(radar_variant_find("sxm7l9x") == NULL);
++    radar_init(&r, v, 0, 25);
++
++    /* A complete idle report, then six identical repeats. */
++    const struct { uint8_t id; uint16_t value, bit; } burst[] = {
++        {107, 465, RADAR_CHG_RANGE_MAX}, {106, 5, RADAR_CHG_MOVE_SENS},
++        {108, 0, RADAR_CHG_RANGE_MIN},   {111, 0, RADAR_CHG_DELAY_DS},
++        {110, 45, RADAR_CHG_TIMEOUT_DS}, {105, 0, RADAR_CHG_PRESENCE},
++        {104, 2, RADAR_CHG_ILLUMINANCE},
++    };
++    for (unsigned repeat = 0; repeat <= 6; repeat++) {
++        for (unsigned i = 0; i < sizeof(burst) / sizeof(burst[0]); i++) {
++            uint8_t type = burst[i].id == 105 ? TUYA_DP_ENUM : TUYA_DP_VALUE;
++            dp = mkdp(burst[i].id, type, burst[i].value, st);
++            CHECK_EQ(radar_on_dp(&r, &dp, repeat * 60000u), repeat ? 0 : burst[i].bit);
++        }
++    }
++    CHECK_EQ(r.dp_dropped, 42);
++    CHECK_EQ(r.timeout_ds, 45);
++    CHECK_EQ(r.timeout_s, 0);
++    CHECK_EQ(r.range_max_cm, 465);
++    CHECK_EQ(r.illuminance_lux, 2);
++    CHECK_EQ(r.known & (RADAR_CHG_STATE | RADAR_CHG_TIMEOUT | RADAR_CHG_PRES_SENS), 0);
++    dp = mkdp(105, TUYA_DP_ENUM, 1, st);
++    CHECK_EQ(radar_on_dp(&r, &dp, 360001), RADAR_CHG_PRESENCE);
++    CHECK_EQ(r.presence, 1);
++    dp = mkdp(109, TUYA_DP_VALUE, 78, st);
++    CHECK_EQ(radar_on_dp(&r, &dp, 360002), 0);
++    CHECK_EQ(r.distance_cm, 78);
++
++    /* Malformed frames must not clear occupancy or alter settings. */
++    dp = mkdp(105, TUYA_DP_BOOL, 0, st);
++    CHECK_EQ(radar_on_dp(&r, &dp, 360003), 0);
++    dp = mkdp(105, TUYA_DP_ENUM, 2, st);
++    CHECK_EQ(radar_on_dp(&r, &dp, 360004), 0);
++    dp = mkdp(105, TUYA_DP_VALUE, 0, st);
++    dp.type = TUYA_DP_ENUM;
++    CHECK_EQ(radar_on_dp(&r, &dp, 360005), 0);
++    CHECK_EQ(r.presence, 1);
++    dp = mkdp(110, TUYA_DP_ENUM, 8, st);
++    CHECK_EQ(radar_on_dp(&r, &dp, 360006), 0);
++    dp.type = TUYA_DP_VALUE;
++    CHECK_EQ(radar_on_dp(&r, &dp, 360007), 0);
++    CHECK_EQ(r.timeout_ds, 45);
++    dp = mkdp(105, TUYA_DP_ENUM, 0, st);
++    CHECK_EQ(radar_on_dp(&r, &dp, 360008), RADAR_CHG_PRESENCE);
++    CHECK_EQ(r.presence, 0);
++
++    const struct { radar_setting_t setting; uint8_t id; uint16_t lo, hi, bit; } settings[] = {
++        {RADAR_SET_MOVE_SENS, 106, 0, 9, RADAR_CHG_MOVE_SENS},
++        {RADAR_SET_RANGE_MAX, 107, 0, 950, RADAR_CHG_RANGE_MAX},
++        {RADAR_SET_RANGE_MIN, 108, 0, 950, RADAR_CHG_RANGE_MIN},
++        {RADAR_SET_TIMEOUT_DS, 110, 5, 15000, RADAR_CHG_TIMEOUT_DS},
++        {RADAR_SET_DELAY_DS, 111, 0, 100, RADAR_CHG_DELAY_DS},
++    };
++    for (unsigned i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
++        uint32_t values[] = {settings[i].lo, settings[i].hi, settings[i].lo - 1u, settings[i].hi + 1u};
++        for (unsigned j = 0; j < 4; j++) {
++            size_t n = radar_build_setting(&r, settings[i].setting, values[j], buf, sizeof(buf));
++            dp = mkdp(settings[i].id, TUYA_DP_VALUE, values[j], st);
++            if (j < 2) {
++                CHECK_EQ(n, 8);
++                CHECK_EQ(memcmp(buf, st, 8), 0);
++                radar_invalidate(&r, settings[i].bit);
++                CHECK_EQ(radar_on_dp(&r, &dp, 360009), settings[i].bit);
++            } else {
++                CHECK_EQ(n, 0);
++                CHECK_EQ(radar_on_dp(&r, &dp, 360010), 0);
++            }
++        }
++    }
++    CHECK_EQ(r.delay_ds, 100);
++    CHECK_EQ(r.timeout_ds, 15000);
++    CHECK_EQ(radar_build_setting(&r, RADAR_SET_TIMEOUT, 30, buf, sizeof(buf)), 0);
++    CHECK_EQ(radar_build_setting(&r, RADAR_SET_PRES_SENS, 3, buf, sizeof(buf)), 0);
++    radar_init(&r, radar_variant_find("qasjif9e"), 0, 25);
++    CHECK_EQ(radar_build_setting(&r, RADAR_SET_TIMEOUT_DS, 45, buf, sizeof(buf)), 0);
++    CHECK_EQ(radar_build_setting(&r, RADAR_SET_DELAY_DS, 25, buf, sizeof(buf)), 0);
++}
++
+ int main(void) {
+     test_build_and_parse();
+     test_parser_resync();
+@@ -580,6 +669,7 @@ int main(void) {
+     test_lux();
+     test_v3();
+     test_s2();
++    test_s1();
+ 
+     printf("%d checks, %d failed\n", checks, fails);
+     return fails ? 1 : 0;
+diff --git a/firmware/tests/test_s1.c b/firmware/tests/test_s1.c
+new file mode 100644
+index 0000000..aaccc66
+--- /dev/null
++++ b/firmware/tests/test_s1.c
+@@ -0,0 +1,126 @@
++/* Host-only replay. Reuse the SDK/UART stand-ins, with their 24GV2 MCU disabled.
++ * The scheduler for ZCL reports in the Telink library is NOT emulated. */
++#ifndef RADAR_S1_ONLY
++#error Compile this test with -DRADAR_S1_ONLY
++#endif
++#define main upstream_glue_tests
++#include "test_glue.c"
++#undef main
++
++static void pump(unsigned ms) {
++    do {
++        unsigned step = ms > 20 ? 20 : ms;
++        vt_ms += step;
++        ms -= step;
++        app_radar_task();
++    } while (ms);
++}
++
++int main(void) {
++    FILE *input = fopen("s1.frames", "r");
++    char hex[300], product[16];
++    unsigned t, value, n = 0, accepted = 0, valid = 0, seen[256] = {0};
++    int edges = 0, lux = 0, settings = 0;
++    tuya_parser_t parser = {0};
++    radar_t r;
++    txlog = tmpfile();
++    if (!input || !txlog) return 2;
++    joined = true;
++    factory_new = false;
++    mcu_alive = 0;
++    app_radar_init();
++    app_radar_net_status(TUYA_NET_JOINED);
++    CHECK_EQ(g_zcl_radarAttrs.lux_age_s, 65535);
++    CHECK_EQ(g_zcl_illuminanceAttrs.measuredValue, 65535);
++    /* No need to wait a full second to find out which MCU is attached. */
++    pump(25);
++    CHECK_EQ(tx_by_cmd[TUYA_CMD_PRODUCT_INFO], 1);
++    radar_init(&r, NULL, 0, 25);
++    while (fscanf(input, "%u %299s", &t, hex) == 2) {
++        size_t len = strlen(hex);
++        t += 25;
++        if (len % 2 || t < vt_ms) return 3;
++        pump((unsigned)(t - vt_ms));
++        n++;
++        for (size_t i = 0; i < len; i += 2) {
++            if (sscanf(hex + i, "%2x", &value) != 1) return 4;
++            to_module[tm_head++ % sizeof(to_module)] = value;
++            if (!tuya_parser_feed(&parser, value)) continue;
++            valid++;
++            const tuya_frame_t *f = &parser.frame;
++            if (f->cmd == TUYA_CMD_PRODUCT_INFO) {
++                tuya_product_id(f->data, f->len, product, sizeof(product));
++                CHECK(!strcmp(product, "sxm7l9xa"));
++                radar_init(&r, radar_variant_find(product), 0, 25);
++                CHECK(r.v != NULL);
++            } else {
++                uint16_t off = 0;
++                tuya_dp_t dp;
++                CHECK_EQ(f->cmd, TUYA_CMD_DP_REPORT_ASYNC);
++                if (!tuya_dp_next(f->data, f->len, &off, &dp) || off != f->len) return 5;
++                uint16_t changed = radar_on_dp(&r, &dp, t);
++                seen[dp.id]++;
++                if (changed) accepted++;
++                if (changed & RADAR_CHG_PRESENCE) edges++;
++                if (changed & RADAR_CHG_ILLUMINANCE) lux++;
++                if (changed & RADAR_CHG_SETTINGS) settings++;
++                CHECK(!(changed & (RADAR_CHG_STATE | RADAR_REPORT_DISTANCE)));
++            }
++        }
++        /* Drive the actual app glue separately, through its UART parser. */
++        pump(0);
++        CHECK_EQ(g_zcl_radarAttrs.occupancy, r.presence);
++        CHECK_EQ(g_zcl_radarAttrs.distance_cm, r.distance_cm);
++        if (r.known & RADAR_CHG_ILLUMINANCE)
++            CHECK_EQ(g_zcl_illuminanceAttrs.measuredValue, radar_lux_to_zcl(r.illuminance_lux));
++        if (parser.frame.cmd == 6 && parser.frame.data[0] == 104)
++            CHECK_EQ(g_zcl_radarAttrs.lux_age_s, 0);
++    }
++    fclose(input);
++    CHECK_EQ(n, 251);
++    CHECK_EQ(valid, n);
++    CHECK_EQ(r.dp_frames, 250);
++    CHECK_EQ(r.dp_dropped, 241);
++    CHECK_EQ(accepted, 9);
++    CHECK_EQ(edges, 2);
++    CHECK_EQ(lux, 2);
++    CHECK_EQ(settings, 5);
++    CHECK_EQ(seen[109], 204);
++    CHECK_EQ(dist_reports, 0);
++    CHECK_EQ(g_zcl_radarAttrs.move_sens, 5);
++    CHECK_EQ(g_zcl_radarAttrs.range_max_cm, 465);
++    CHECK_EQ(g_zcl_radarAttrs.timeout_ds, 45);
++    CHECK_EQ(g_zcl_radarAttrs.delay_ds, 0);
++    CHECK_EQ(tx_by_cmd[TUYA_CMD_DP_WRITE], 0);
++    CHECK_EQ(tx_by_cmd[TUYA_CMD_DP_QUERY], 0);
++    printf("S1 replay: %u DPs, %u changed (%d occupancy, %d lux, %d settings), "
++           "%u distance samples, %d distance reports.\n",
++           (unsigned)r.dp_frames, accepted, edges, lux, settings, seen[109], dist_reports);
++    uint16_t age = g_zcl_radarAttrs.lux_age_s;
++    pump(5000);
++    CHECK_EQ(g_zcl_radarAttrs.lux_age_s, age + 5);
++    mcu_alive = 1;
++    uart_rate = 9600; /* enable fixture injection without the simulated 24GV2 loopback */
++    mcu_report(104, TUYA_DP_ENUM, 2);
++    pump(0);
++    CHECK_EQ(g_zcl_radarAttrs.lux_age_s, age + 5);
++    mcu_report(104, TUYA_DP_VALUE, 2);
++    pump(0);
++    CHECK_EQ(g_zcl_radarAttrs.lux_age_s, 0);
++    mcu_report(106, TUYA_DP_VALUE, 0);
++    pump(30000);
++    CHECK_EQ(g_zcl_radarAttrs.move_sens, 0);
++    CHECK_EQ(tx_by_cmd[TUYA_CMD_DP_WRITE], 0);
++    g_zcl_radarAttrs.delay_ds = 25;
++    app_radar_attr_written(ATTRID_RADAR_DELAY_DS);
++    pump(80);
++    CHECK_EQ(tx_by_cmd[TUYA_CMD_DP_WRITE], 1);
++    g_zcl_radarAttrs.timeout_ds = 0;
++    app_radar_attr_written(ATTRID_RADAR_TIMEOUT_DS);
++    pump(80);
++    CHECK_EQ(g_zcl_radarAttrs.timeout_ds, 45);
++    CHECK_EQ(tx_by_cmd[TUYA_CMD_DP_WRITE], 1);
++    fclose(txlog);
++    printf("S1 checks: %d, failures: %d\n", checks, fails);
++    return fails ? 1 : 0;
++}
+diff --git a/firmware/tests/test_s1_2hz.c b/firmware/tests/test_s1_2hz.c
+new file mode 100644
+index 0000000..cabdd4f
+--- /dev/null
++++ b/firmware/tests/test_s1_2hz.c
+@@ -0,0 +1,66 @@
++/* Synthetic 2 Hz UART exercise for the S_1. This covers the application,
++ * not baud timing, DMA, CPU utilisation, the Zigbee stack or GD32 sampling. */
++#ifndef RADAR_S1_ONLY
++#error Use -DRADAR_S1_ONLY
++#endif
++#define main unused_24g_main
++#include "test_glue.c"
++#undef main
++
++static void advance_ms(int ms) {
++    while (ms > 0) {
++        int step = ms > 10 ? 10 : ms;
++        vt_ms += step;
++        app_radar_task();
++        ms -= step;
++    }
++}
++
++int main(void) {
++    const uint8_t pid[] = "{\"p\":\"sxm7l9xa\",\"v\":\"5.8.1\"}\1";
++    txlog=tmpfile();
++    if (!txlog) return 2;
++    joined=true; factory_new=false;
++    app_radar_init();
++    app_radar_net_status(TUYA_NET_JOINED);
++    uart_rate=9600; /* disable only the upstream fake 24GV2 response loop */
++    advance_ms(40);
++    mcu_send(TUYA_CMD_PRODUCT_INFO,pid,sizeof(pid)-1);
++    advance_ms(100);
++    for (int pass=0; pass<2; ++pass) {
++        int prev=0, edges=0, expected=0, prev_sent=dist_reports;
++        if (pass) {
++            g_zcl_radarAttrs.dist_interval_s=30;
++            g_zcl_radarAttrs.dist_deadband_cm=25;
++            app_radar_attr_written(ATTRID_RADAR_DIST_INTERVAL);
++        }
++        for (int i=0; i<7200; i++) {
++            int present=(i%240)<120;
++            int cm=present ? 100+i%275 : 0;
++            int lux=2+(i/15)%100;
++            /* Burst of three DPs every 500 ms, including redundant occupancy. */
++            mcu_report(109,TUYA_DP_VALUE,cm);
++            mcu_report(104,TUYA_DP_VALUE,lux);
++            mcu_report(105,TUYA_DP_ENUM,present);
++            advance_ms(500);
++            CHECK_EQ(g_zcl_radarAttrs.distance_cm,cm);
++            CHECK_EQ(g_zcl_radarAttrs.occupancy,present);
++            CHECK_EQ(g_zcl_illuminanceAttrs.measuredValue,radar_lux_to_zcl(lux));
++            CHECK_EQ(g_zcl_radarAttrs.lux_age_s,0);
++            if (present!=prev) expected++;
++            if (g_zcl_radarAttrs.occupancy!=prev) edges++;
++            prev=present;
++        }
++        int reports=dist_reports-prev_sent;
++        CHECK_EQ(edges,expected);
++        CHECK_EQ(edges,60);
++        CHECK_EQ(tx_by_cmd[TUYA_CMD_DP_REPORT_ASYNC],21600*(pass+1));
++        CHECK_EQ(tx_by_cmd[TUYA_CMD_DP_WRITE],0);
++        if (pass) CHECK(reports>0 && reports<=120); else CHECK_EQ(reports,0);
++        printf("2 Hz per DP, 1 simulated hour: 21600 DPs, %d presence edges, %d distance reports (interval %d s).\n",
++               edges,reports,pass ? 30:0);
++    }
++    fclose(txlog);
++    printf("2 Hz tests: %d checks, %d failures\n",checks,fails);
++    return fails?1:0;
++}
+diff --git a/firmware/tests/test_s1_resume.c b/firmware/tests/test_s1_resume.c
+new file mode 100644
+index 0000000..4ab512f
+--- /dev/null
++++ b/firmware/tests/test_s1_resume.c
+@@ -0,0 +1,92 @@
++/* Lab2 boot, recovery and ZCL command filtering. Host stubs, no radio. */
++#define main old_main
++#include "test_glue.c"
++#undef main
++#define NV_ITEM_APP_BOOT_CNT 0x2e
++static uint8_t zcl_attr_imageUpgradeStatus;
++#include "boot_control.h"
++
++#define ZCL_WRITE 1
++#define ZCL_CMD_WRITE 2
++#define ZCL_CMD_WRITE_UNDIVIDED 3
++#define ZCL_CMD_WRITE_NO_RSP 5
++#define ZCL_FRAME_CLIENT_SERVER_DIR 0
++#define ZCL_DATA_TYPE_UINT8 0x20
++#define UNICAST_MSG(p) ((p)->indInfo.dst_addr<0xfff8)
++typedef struct { uint16_t attrID; uint8_t dataType; uint8_t *attrData; } zclWriteRec_t;
++typedef struct { uint8_t numAttr; zclWriteRec_t attrList[2]; } zclWriteCmd_t;
++typedef struct { struct { uint16_t cluster_id, src_short_addr, dst_addr; uint8_t dst_ep; } indInfo; } APS;
++typedef struct {
++    APS *msg;
++    void *attrCmd;
++    uint16_t dataLen;
++    struct { struct { struct {uint8_t dir, manufSpec;} bf; } frmCtrl; uint8_t cmd; } hdr;
++} zclIncoming_t;
++#include "../src/zcl_appCb.c"
++
++static void advance_ms(uint32_t n) {
++    while (n > 0) {
++        uint32_t step = n>1000 ? 1000 : n;
++        vt_ms += step;
++        boot_poll();
++        n -= step;
++    }
++}
++
++int main(void) {
++    uint8_t one=1;
++    APS a = {.indInfo={0x406,0,1,1}};
++    zclWriteCmd_t w = {.numAttr=1,.attrList={{0xf010,0x20,&one}}};
++    zclIncoming_t z = {.msg=&a,.attrCmd=&w,.dataLen=4,.hdr={.cmd=2}};
++    txlog=tmpfile();
++    if (!txlog) return 2;
++    joined=true; factory_new=false; bdb_idle=true;
++    for (int i=1;i<=5;i++) {
++        safe_mode_check();
++        CHECK_EQ(g_safe_mode,i==5);
++        CHECK_EQ(g_start_count,i);
++    }
++    advance_ms(1800000);
++    CHECK_EQ(g_uptime_s,1800);
++    CHECK_EQ(boot_read(),0);
++    CHECK_EQ(g_safe_mode,1);
++    for(int i=0;i<10;i++) {
++        g_resume_request=1;
++        a.indInfo.src_short_addr=i==0 ? 0x1234 : 0;
++        a.indInfo.dst_addr=i==1 ? 0xffff : 1;
++        zcl_attr_imageUpgradeStatus=(i==2);
++        z.dataLen=i==3 ? 5 : 4;
++        w.numAttr=i==4 ? 2 : 1;
++        one=i==5 ? 2 : 1;
++        z.hdr.cmd=i==6 ? 5 : 2;
++        bdb_idle=i!=7;
++        w.attrList[0].dataType=i==8 ? 0x21 : 0x20;
++        joined=i!=9;
++        app_zclProcessIncomingMsg(&z);
++        CHECK_EQ(g_resume_request,0);
++        CHECK_EQ(resume_pending,0);
++    }
++    joined=true;
++    g_resume_request=1; app_zclProcessIncomingMsg(&z);
++    CHECK_EQ(resume_pending,1);
++    advance_ms(499); CHECK_EQ(g_safe_mode,1);
++    zcl_attr_imageUpgradeStatus=1; advance_ms(1); CHECK_EQ(g_safe_mode,1);
++    zcl_attr_imageUpgradeStatus=0;
++    advance_ms(1000); CHECK_EQ(g_safe_mode,1);
++    g_resume_request=1; app_zclProcessIncomingMsg(&z);
++    advance_ms(500); CHECK_EQ(g_safe_mode,0);
++    CHECK_EQ(boot_read(),5);
++    g_resume_request=1; app_zclProcessIncomingMsg(&z);
++    CHECK_EQ(resume_pending,0);
++    mcu_alive=1; uart_rate=9600;
++    mcu_send(TUYA_CMD_NET_RESET,&one,1);
++    app_radar_task(); advance_ms(750); run_timers();
++    CHECK_EQ(factory_resets,0);
++    CHECK_EQ(g_uart_connected,0);
++    safe_mode_check(); CHECK_EQ(g_safe_mode,1);
++    advance_ms(1801000); safe_mode_check(); CHECK_EQ(g_safe_mode,0);
++    CHECK_EQ(g_start_count,1);
++    fclose(txlog);
++    printf("Lab2 recovery checks=%d failures=%d\n", checks, fails);
++    return fails?1:0;
++}
+diff --git a/z2m/test-s1.mjs b/z2m/test-s1.mjs
+new file mode 100644
+index 0000000..5d58c19
+--- /dev/null
++++ b/z2m/test-s1.mjs
+@@ -0,0 +1,102 @@
++// Offline test. Install zigbee-herdsman-converters 26.139.0 and zigbee-herdsman 11.3.0.
++import assert from 'node:assert/strict';
++import * as zhc from 'zigbee-herdsman-converters';
++import definition from './zy-m100-s1.mjs';
++const writes = [], reads = [], reports = [];
++class Endpoint {
++    ID = 1;
++    supportsInputCluster() { return true; }
++    getInputClusters() { return [{name:'msOccupancySensing',ID:0x406},{name:'msIlluminanceMeasurement',ID:0x400}]; }
++    async bind() {}
++    async configureReporting(cluster, items) { for(const item of items) reports.push({cluster, ...item}); }
++    async read(cluster, attrs) { reads.push([cluster, attrs]); return {}; }
++    async write(cluster, attrs) { writes.push([cluster, attrs]); }
++}
++const endpoint = new Endpoint();
++const device = {type:'Router', ieeeAddr:'0x0000000000000001', modelID:'ZY-M100-S1-ZRD',
++    manufacturerName:'Radar-ZRD', endpoints:[endpoint], getEndpoint: () => endpoint};
++endpoint.getDevice = () => device;
++definition.externalConverterName = 'zy-m100-s1.mjs';
++zhc.addExternalDefinition(definition);
++const d = await zhc.findByDevice(device);
++assert.equal(d.model, device.modelID);
++const exp = typeof d.exposes === 'function' ? d.exposes(device, {}) : d.exposes;
++const meta = {device, mapped:d};
++const occ = 'msOccupancySensing';
++const names = exp.map(e=>e.name);
++assert(!names.includes('presence_state') && !names.includes('presence_sensitivity'));
++assert.deepEqual(definition.zigbeeModel, [device.modelID]);
++assert.equal(d.ota, true);
++async function decode(cluster, data) {
++    const out = {};
++    for (const f of d.fromZigbee.filter(c=>c.cluster===cluster && c.type.includes('readResponse'))) {
++        Object.assign(out, await f.convert(d, {device, endpoint, cluster, type:'readResponse', data}, ()=>{}, {}, meta));
++    }
++    return out;
++}
++const values = await decode(occ, {occupancy:1, 0xf001:223, 0xf004:0, 0xf007:465, 0xf00b:45, 0xf00c:25, 0xf00d:7});
++assert.deepEqual(values, {occupancy:true,target_distance:2.23,radar_sensitivity:0,maximum_range:4.65,
++    fading_time:4.5,detection_delay:2.5,illuminance_age:7});
++assert.equal((await decode('msIlluminanceMeasurement',{measuredValue:65535})).illuminance,null);
++assert.equal((await decode('msIlluminanceMeasurement',{measuredValue:20001})).illuminance,100);
++const byKey = key => d.toZigbee.find(t=>t.key.includes(key));
++for (const [key, val, attr, raw] of [['maximum_range',4.65,0xf007,465],['fading_time',4.5,0xf00b,45],
++    ['detection_delay',2.5,0xf00c,25]]) {
++    await byKey(key).convertSet(endpoint,key,val,meta);
++    assert.deepEqual(writes.at(-1), [occ,{[attr]:{value:raw,type:0x21}}]);
++}
++await byKey('illuminance_age').convertGet(endpoint,'illuminance_age',meta);
++assert.deepEqual(reads.at(-1), [occ,[0xf00d]]);
++await d.configure(device, {}, d);
++const id = r => r.attribute?.ID ?? r.attribute;
++assert.equal(reports.filter(r=>id(r)==='occupancy' && r.minimumReportInterval===0 && r.maximumReportInterval===600).length,1);
++assert.equal(reports.filter(r=>id(r)==='measuredValue' && r.minimumReportInterval===60 &&
++    r.maximumReportInterval===3600 && r.reportableChange===1000).length,1);
++assert(!reports.some(r=>[0xf000,0xf001,0xf00d,0xf00f,0xf010,0xf011,0xf012,0xf013,0xf014].includes(id(r))));
++assert.equal(writes.length, 3, 'configure must not issue attribute writes');
++assert(!reads.some(([,attrs])=>attrs.includes(0xf010)), 'resume_radar is write-only');
++assert.deepEqual(await decode(occ, {0xf00f:1, 0xf010:1, 0xf011:86401, 0xf012:5, 0xf013:0, 0xf014:0xffffffff}),
++    {safe_mode:true, uptime:86401, boot_count:5, uart_connected:false, uart_errors:0xffffffff});
++assert.deepEqual(await decode(occ, {0xf00f:0,0xf011:0,0xf012:1,0xf013:1,0xf014:0}),
++    {safe_mode:false, uptime:0, boot_count:1, uart_connected:true, uart_errors:0});
++for (const [key, attr] of [['safe_mode',0xf00f],['uptime',0xf011],['boot_count',0xf012],
++    ['uart_connected',0xf013],['uart_errors',0xf014]]) {
++    const expose = exp.find(e=>e.name===key);
++    assert.equal(expose.access, 5);
++    assert.equal(expose.category, 'diagnostic');
++    assert.equal(byKey(key).convertSet, undefined);
++    await byKey(key).convertGet(endpoint,key,meta);
++    assert.deepEqual(reads.at(-1), [occ,[attr]]);
++}
++assert.equal(exp.find(e=>e.name==='uptime').unit, 's');
++const command = exp.find(e=>e.name==='resume_radar');
++assert.equal(command.type, 'enum');
++assert.equal(command.access, 2);
++assert.deepEqual(command.values, ['resume']);
++const resume = byKey(command.name);
++assert.equal(resume.convertGet, undefined);
++const invoke = (target, value='resume') => resume.convertSet(target,command.name,value,meta);
++for (const value of ['ON', 'off', true, 1, null]) await assert.rejects(invoke(endpoint,value), /only "resume"/);
++await assert.rejects(invoke({ID:1}), /single sensor/);
++await assert.rejects(invoke({ID:2,getDevice:()=>device}), /endpoint 1/);
++assert.equal(writes.length, 3);
++// Independent simulated devices exercise both real outcomes and a missing response.
++await Promise.all([0,1,undefined].map(async mode => {
++    const events = [];
++    const target = new Endpoint();
++    target.getDevice = () => device;
++    target.write = async (...args) => events.push(['write',...args]);
++    target.read = async (...args) => {
++        events.push(['read',...args]);
++        return mode === undefined ? {} : {0xf00f:mode};
++    };
++    const start = performance.now();
++    if (mode === undefined) await assert.rejects(invoke(target), /confirm safe_mode/);
++    else assert.deepEqual(await invoke(target), {state:{safe_mode:mode===1}});
++    assert(performance.now()-start >= 1450);
++    assert.deepEqual(events, [
++        ['write',occ,{0xf010:{value:1,type:0x20}}],
++        ['read',occ,[0xf00f]],
++    ]);
++}));
++console.log('ZHC S_1: OK, exposes',names.length,'reporting configs',reports.length);
+diff --git a/z2m/zy-m100-s1.mjs b/z2m/zy-m100-s1.mjs
+new file mode 100644
+index 0000000..7b938b6
+--- /dev/null
++++ b/z2m/zy-m100-s1.mjs
+@@ -0,0 +1,230 @@
++// Zigbee2MQTT converter for the custom ZY-M100-S_1 firmware only.
++import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
++import {access, presets} from 'zigbee-herdsman-converters/lib/exposes';
++
++const OCC = 'msOccupancySensing';
++const UINT8 = 0x20;
++const UINT16 = 0x21;
++const UINT32 = 0x23;
++const INT16 = 0x29;
++const SAFE_MODE = 0xf00f;
++const RESUME = 0xf010;
++const onChange = {min: 0, max: 0, change: 1};
++
++// Until DP104 arrives, the sensor has no illuminance sample. A blind logarithmic
++// conversion of the ZCL invalid marker 0xffff would produce millions of lux.
++const light = m.illuminance({reporting: {min: 60, max: 3600, change: 1000}});
++for (const converter of light.fromZigbee) {
++    const convert = converter.convert;
++    converter.convert = (model, msg, ...args) =>
++        msg.data.measuredValue === 0xffff ? {illuminance: null} : convert(model, msg, ...args);
++}
++
++const definition = {
++    zigbeeModel: ['ZY-M100-S1-ZRD'],
++    model: 'ZY-M100-S1-ZRD',
++    ota: true,
++    vendor: 'Tuya',
++    description: 'ZY-M100-S_1 presence sensor with custom firmware',
++    exposes: [
++        presets.enum('resume_radar', access.SET, ['resume'])
++            .withDescription('Try to start the radar interface after a safe mode boot. Check safe_mode for the result.'),
++    ],
++    toZigbee: [{
++        key: ['resume_radar'],
++        convertSet: async (entity, key, value) => {
++            if (value !== 'resume') throw new Error('resume_radar accepts only "resume"');
++            if (entity.ID !== 1 || typeof entity.getDevice !== 'function') {
++                throw new Error('resume_radar requires endpoint 1 on a single sensor');
++            }
++            // Only a manual request may start the UART. Never cache or echo the command.
++            await entity.write(OCC, {[RESUME]: {value: 1, type: UINT8}});
++            await new Promise(resolve => setTimeout(resolve, 1500));
++            const result = await entity.read(OCC, [SAFE_MODE]);
++            const mode = result?.[SAFE_MODE];
++            if (mode !== 0 && mode !== 1) throw new Error('Could not confirm safe_mode after resume_radar');
++            return {state: {safe_mode: mode === 1}};
++        },
++    }],
++    extend: [
++        m.occupancy({reportingConfig: {min: 0, max: 600, change: 0}}),
++        light,
++        m.numeric({
++            name: 'illuminance_age',
++            cluster: OCC,
++            attribute: {ID: 0xf00d, type: UINT16},
++            description: 'Age of the latest illuminance reading; 65535 means unknown, valid age saturates at 65534 seconds',
++            unit: 's',
++            access: 'STATE_GET',
++            entityCategory: 'diagnostic',
++        }),
++        m.numeric({
++            name: 'target_distance',
++            cluster: OCC,
++            attribute: {ID: 0xf001, type: UINT16},
++            description: 'Distance to the target; reporting is disabled when distance_report_interval is 0',
++            unit: 'm',
++            scale: 100,
++            precision: 2,
++            access: 'STATE_GET',
++        }),
++        m.numeric({
++            name: 'distance_report_interval',
++            cluster: OCC,
++            attribute: {ID: 0xf002, type: UINT16},
++            description: 'Minimum interval between target distance reports; 0 disables reporting',
++            unit: 's',
++            valueMin: 0,
++            valueMax: 3600,
++            valueStep: 1,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'distance_deadband',
++            cluster: OCC,
++            attribute: {ID: 0xf003, type: UINT16},
++            description: 'Minimum distance change required for a report',
++            unit: 'cm',
++            valueMin: 0,
++            valueMax: 500,
++            valueStep: 1,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'distance_offset',
++            cluster: OCC,
++            attribute: {ID: 0xf009, type: INT16},
++            description: 'Distance calibration offset, added after scaling',
++            unit: 'cm',
++            valueMin: -300,
++            valueMax: 300,
++            valueStep: 1,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'distance_scale',
++            cluster: OCC,
++            attribute: {ID: 0xf00a, type: UINT16},
++            description: 'Distance calibration multiplier, applied before the offset',
++            unit: '%',
++            valueMin: 50,
++            valueMax: 200,
++            valueStep: 1,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'radar_sensitivity',
++            cluster: OCC,
++            attribute: {ID: 0xf004, type: UINT8},
++            description: 'Sensitivity of the radar',
++            valueMin: 0,
++            valueMax: 9,
++            valueStep: 1,
++            reporting: onChange,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'minimum_range',
++            cluster: OCC,
++            attribute: {ID: 0xf006, type: UINT16},
++            description: 'Minimum detection range',
++            unit: 'm',
++            scale: 100,
++            precision: 2,
++            valueMin: 0,
++            valueMax: 9.5,
++            valueStep: 0.15,
++            reporting: onChange,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'maximum_range',
++            cluster: OCC,
++            attribute: {ID: 0xf007, type: UINT16},
++            description: 'Maximum detection range',
++            unit: 'm',
++            scale: 100,
++            precision: 2,
++            valueMin: 0,
++            valueMax: 9.5,
++            valueStep: 0.15,
++            reporting: onChange,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'fading_time',
++            cluster: OCC,
++            attribute: {ID: 0xf00b, type: UINT16},
++            description: 'Delay before clearing presence after the target disappears',
++            unit: 's',
++            scale: 10,
++            precision: 1,
++            valueMin: 0.5,
++            valueMax: 1500,
++            valueStep: 0.1,
++            reporting: onChange,
++            entityCategory: 'config',
++        }),
++        m.numeric({
++            name: 'detection_delay',
++            cluster: OCC,
++            attribute: {ID: 0xf00c, type: UINT16},
++            description: 'Delay before reporting presence',
++            unit: 's',
++            scale: 10,
++            precision: 1,
++            valueMin: 0,
++            valueMax: 10,
++            valueStep: 0.1,
++            reporting: onChange,
++            entityCategory: 'config',
++        }),
++        m.binary({
++            name: 'safe_mode',
++            cluster: OCC,
++            attribute: {ID: SAFE_MODE, type: UINT8},
++            valueOn: [true, 1],
++            valueOff: [false, 0],
++            description: 'Whether the firmware startup safety mode has disabled the radar interface',
++            access: 'STATE_GET',
++            entityCategory: 'diagnostic',
++        }),
++        m.numeric({
++            name: 'uptime',
++            cluster: OCC,
++            attribute: {ID: 0xf011, type: UINT32},
++            description: 'Time since the Zigbee module started',
++            unit: 's',
++            access: 'STATE_GET',
++            entityCategory: 'diagnostic',
++        }),
++        m.numeric({
++            name: 'boot_count',
++            cluster: OCC,
++            attribute: {ID: 0xf012, type: UINT8},
++            description: 'Consecutive boot count at this startup, capped at 5',
++            access: 'STATE_GET',
++            entityCategory: 'diagnostic',
++        }),
++        m.binary({
++            name: 'uart_connected',
++            cluster: OCC,
++            attribute: {ID: 0xf013, type: UINT8},
++            valueOn: [true, 1],
++            valueOff: [false, 0],
++            description: 'The Zigbee module recognized the radar product ID and recently received valid UART frames',
++            access: 'STATE_GET',
++            entityCategory: 'diagnostic',
++        }),
++        m.numeric({
++            name: 'uart_errors',
++            cluster: OCC,
++            attribute: {ID: 0xf014, type: UINT32},
++            description: 'Sum of checksum failures, oversized frames and dropped UART receive bytes',
++            access: 'STATE_GET',
++            entityCategory: 'diagnostic',
++        }),
++    ],
++};
++
++export default definition;

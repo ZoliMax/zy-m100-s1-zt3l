@@ -1,0 +1,16 @@
+[
+  {
+    "fileVersion": 268906497,
+    "fileSize": 185970,
+    "manufacturerCode": 25957,
+    "imageType": 21297,
+    "modelId": "ZY-M100-S1-ZRD",
+    "manufacturerName": [
+      "Radar-ZRD"
+    ],
+    "minFileVersion": 268840961,
+    "maxFileVersion": 268840961,
+    "sha512": "b3499da91ff6b96a2a4fda5cc71468d182a83d02065bb30a04879ed747fc7d4f400d5143e4f34075660022cce3770542a4bc031857c0bc1e2b6f54574c6ab62c",
+    "url": "radar-s1/6565-5331-ZY-M100-S1-ZRD-v1.0.07.zigbee"
+  }
+]

@@ -1,0 +1,12 @@
+.build/
+__pycache__/
+*.pyc
+node_modules/
+*.log
+*.bin
+*.zigbee
+*.bak
+*.zip
+.env*
+!/ZY-M100-S_1_sxm7l9xa_ZT3L-lab1.bin
+!/6565-5331-ZY-M100-S1-ZRD-v1.0.07.zigbee
